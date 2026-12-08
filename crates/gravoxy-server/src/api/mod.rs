@@ -1,0 +1,203 @@
+//! Admin API: router, session middleware, and handlers.
+
+pub mod access_lists;
+pub mod audit;
+pub mod auth;
+pub mod certificates;
+pub mod credentials;
+pub mod dashboard;
+pub mod hosts;
+pub mod logs;
+pub mod origin;
+pub mod revisions;
+pub mod settings;
+pub mod status;
+#[cfg(test)]
+mod tests;
+pub mod users;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post, put};
+use axum::{Json, Router};
+use gravoxy_core::error::{Code, Error};
+use gravoxy_core::{StreamPortPolicy, UpstreamPolicy};
+use libsql::Connection;
+
+use crate::acme::ChallengeRegistry;
+use crate::config::Config;
+use crate::proxy::log_sink::LogSink;
+use crate::proxy::stream::StreamSupervisor;
+use crate::snapshot_store::SnapshotStore;
+
+pub const COOKIE: &str = "gravoxy_session";
+pub const CSRF_HEADER: &str = "x-csrf-token";
+const BODY_LIMIT: usize = 256 * 1024;
+
+pub type Resolver = Arc<dyn Fn(&str) -> Vec<std::net::IpAddr> + Send + Sync>;
+
+/// Shared handler state.
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Connection,
+    pub snapshots: Arc<SnapshotStore>,
+    pub policy: Arc<UpstreamPolicy>,
+    pub stream_ports: Arc<StreamPortPolicy>,
+    pub allowed_origins: Arc<Vec<String>>,
+    pub explicit_allowed_origins: bool,
+    pub tls_dir: PathBuf,
+    pub secrets_dir: PathBuf,
+    pub resolver: Resolver,
+    pub secure_cookie: bool,
+    pub tls_cache: Arc<crate::tls_listener::CertificateCache>,
+    pub challenges: ChallengeRegistry,
+    pub logs: LogSink,
+    pub streams: Arc<StreamSupervisor>,
+    pub admin_addr: String,
+    pub proxy_addr: String,
+}
+
+impl AppState {
+    /// Assemble state from configuration.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_config(
+        config: &Config,
+        db: Connection,
+        snapshots: Arc<SnapshotStore>,
+        tls_cache: Arc<crate::tls_listener::CertificateCache>,
+        challenges: ChallengeRegistry,
+        logs: LogSink,
+        streams: Arc<StreamSupervisor>,
+    ) -> Self {
+        Self {
+            db,
+            snapshots,
+            policy: Arc::new(config.upstream_policy.clone()),
+            stream_ports: Arc::new(config.stream_ports.clone()),
+            allowed_origins: Arc::new(config.allowed_origins.clone()),
+            explicit_allowed_origins: config.explicit_allowed_origins,
+            tls_dir: config.tls_dir(),
+            secrets_dir: config.secrets_dir(),
+            resolver: Arc::new(|host: &str| {
+                use std::net::ToSocketAddrs;
+                (host, 0u16)
+                    .to_socket_addrs()
+                    .map(|iter| iter.map(|addr| addr.ip()).collect())
+                    .unwrap_or_default()
+            }),
+            secure_cookie: !config.admin_addr.ip().is_loopback(),
+            tls_cache,
+            challenges,
+            logs,
+            streams,
+            admin_addr: config.admin_addr.to_string(),
+            proxy_addr: config.proxy_addr.to_string(),
+        }
+    }
+}
+
+/// Build the admin router.
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/status", get(status::status))
+        .route("/api/bootstrap", get(status::bootstrap_state).post(auth::bootstrap))
+        .route("/api/session", get(auth::current_session).post(auth::login).delete(auth::logout))
+        .route("/api/dashboard", get(dashboard::summary))
+        .route("/api/proxy-hosts", get(hosts::list_hosts))
+        .route("/api/access-lists", get(access_lists::list).post(access_lists::create))
+        .route(
+            "/api/access-lists/{id}",
+            put(access_lists::update).delete(access_lists::remove),
+        )
+        .route(
+            "/api/certificates",
+            get(certificates::list_certs).post(certificates::import_cert),
+        )
+        .route(
+            "/api/certificates/letsencrypt",
+            post(certificates::issue_letsencrypt),
+        )
+        .route(
+            "/api/certificates/cloudflare-origin",
+            post(certificates::issue_cloudflare_origin),
+        )
+        .route("/api/certificates/{id}/revoke", post(certificates::revoke_cert))
+        .route(
+            "/api/credentials",
+            get(credentials::list).post(credentials::create),
+        )
+        .route("/api/credentials/{id}", axum::routing::delete(credentials::remove))
+        .route(
+            "/api/users",
+            get(users::list).post(users::create),
+        )
+        .route(
+            "/api/users/{id}",
+            patch(users::update).delete(users::remove),
+        )
+        .route("/api/users/{id}/password", post(users::set_password))
+        .route(
+            "/api/revisions",
+            get(revisions::list_revisions).post(revisions::create_revision),
+        )
+        .route("/api/revisions/{id}", get(revisions::show_revision))
+        .route("/api/revisions/{id}/activate", post(revisions::activate))
+        .route("/api/revisions/{id}/rollback", post(revisions::rollback))
+        .route("/api/audit-events", get(audit::list_audit))
+        .route("/api/logs", get(logs::list))
+        .route("/api/settings", get(settings::get).put(settings::update))
+        .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))
+        .with_state(state)
+}
+
+/// HTTP rendering of a domain rejection.
+pub struct ApiError(pub Error);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status =
+            StatusCode::from_u16(self.0.code.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, Json(&self.0)).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(err: anyhow::Error) -> Self {
+        tracing::error!(error = %err, "unhandled API error");
+        Self(Error::new(
+            Code::Internal,
+            "the request could not be completed",
+        ))
+    }
+}
+
+impl From<Error> for ApiError {
+    fn from(err: Error) -> Self {
+        Self(err)
+    }
+}
+
+pub(crate) fn internal(err: anyhow::Error) -> ApiError {
+    tracing::error!(error = %err, "store operation failed");
+    ApiError(Error::new(
+        Code::Internal,
+        "the request could not be completed",
+    ))
+}
+
+pub(crate) fn new_correlation() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 8];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+pub(crate) fn correlated(mut err: Error, correlation: &str) -> ApiError {
+    if err.correlation.is_empty() {
+        err = err.with_correlation(correlation);
+    }
+    ApiError(err)
+}

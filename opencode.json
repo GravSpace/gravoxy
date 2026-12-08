@@ -1,0 +1,37 @@
+{
+    "$schema": "https://opencode.ai/config.json",
+    "provider": {
+        "classai": {
+            "npm": "@ai-sdk/openai-compatible",
+            "name": "Classai Router",
+            "options": {
+                "baseURL": "https://router.classai.id/v1",
+                "apiKey": "{env:CLASSAI_API_KEY}"
+            },
+            "models": {
+                "qwen3.8-max": {
+                    "name": "Qwen 3.8 Max",
+                    "limit": {
+                        "context": 1000000,
+                        "output": 65536
+                    }
+                },
+                "qwen3.7-max": {
+                    "name": "Qwen 3.7 Max",
+                    "limit": {
+                        "context": 1000000,
+                        "output": 65536
+                    }
+                },
+                "qwen3.7-plus": {
+                    "name": "Qwen 3.7 Plus",
+                    "limit": {
+                        "context": 1000000,
+                        "output": 65536
+                    }
+                }
+            }
+        }
+    },
+    "model": "classai/qwen3.8-max"
+}

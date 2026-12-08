@@ -1,0 +1,39 @@
+# System Architecture — Gravoxy
+
+Status: rancangan, belum diimplementasikan. Lihat [PRD](PRD.md), [Keamanan](SECURITY.md), dan [Design System](DESIGN_SYSTEM.md).
+
+## Topologi dan tanggung jawab
+
+- **Data plane:** klien → listener publik Pingora → upstream yang diizinkan. Tidak ada akses DB per request. TLS memilih sertifikat melalui SNI; hostname request dinormalisasi dan dicocokkan secara eksak. Tolak authority ambigu dan SNI/authority yang tidak cocok. HTTP host tak dikenal mendapat 404 generik; HTTPS dengan SNI tak dikenal ditolak saat handshake. Untuk host valid, redirect menggunakan hostname kanonik; selain itu teruskan sesuai aturan. Kegagalan upstream tidak memicu perpindahan ke host lain.
+- **Control plane:** browser → listener privat HTTPS (Svelte/TypeScript dan API Rust satu origin) → libSQL/Turso. Backend memegang token Turso; browser tidak pernah berhubungan langsung dengan DB. Aplikasi admin tidak dapat dirutekan melalui listener publik.
+- **State lokal:** penyimpanan terbatas untuk material TLS dan snapshot terakhir yang diketahui baik. Snapshot berisi referensi terhadap versi rahasia lokal, bukan kunci privat. Data plane memuat snapshot immutable dan setiap request memegang satu versi selama pemrosesan.
+
+## Entitas dan kontrak admin
+
+`config_revisions` menyimpan payload immutable, ID induk, aktor dan waktu; `proxy_hosts` menyimpan hostname kanonik, status, target, referensi TLS dan kebijakan redirect per revisi; `certificates` menyimpan metadata dan referensi material lokal; `sessions` menyimpan hash token dan masa berlaku; `audit_events` menyimpan tindakan/hasil teredaksi dengan ID korelasi. Simpan perubahan konfigurasi dan event penyimpanan dalam transaksi yang sama. Pisahkan status penerapan yang berubah dari payload revisi immutable.
+
+| Endpoint usulan | Kontrak |
+|---|---|
+| `POST /api/session`, `DELETE /api/session` | Login dan logout; sesi cookie, tidak mengembalikan token di JSON. |
+| `GET /api/status`, `GET /api/proxy-hosts` | Revisi aktif, tersimpan, konektivitas DB, hasil apply; daftar host menyatakan sumber revisinya. |
+| `POST /api/certificates` | Impor dan validasi; kembalikan metadata saja. Impor tidak mengubah trafik. |
+| `POST /api/revisions` | Simpan perubahan tervalidasi dengan revisi dasar; operasi create/update/disable/delete tidak mengubah trafik sampai aktivasi. |
+| `POST /api/revisions/{id}/activate` | Terapkan revisi yang dipilih dengan precondition revisi aktif. |
+| `POST /api/revisions/{id}/rollback` | Buat revisi baru dari versi terdahulu lalu jalankan prosedur aktivasi yang sama. |
+| `GET /api/revisions`, `GET /api/audit-events` | Riwayat berpaginasi, tanpa material rahasia. |
+
+Kode error: `401` sesi tidak valid, `403` kebijakan akses, `409` konflik revisi/hostname, `422` input tidak valid, `503` dependensi tidak tersedia. Error menyertakan kode stabil dan ID korelasi, tanpa detail rahasia. Revisi tersimpan bukan bukti aktivasi.
+
+## Penerapan, crash, dan outage
+
+1. Serialisasi operasi aktivasi. Periksa revisi dasar, validasi seluruh kandidat (hostname, sertifikat dan kebijakan tujuan), lalu simpan revisi immutable di Turso dengan precondition transaksional.
+2. Siapkan snapshot, termasuk resolusi referensi rahasia dan konstruksi routing/TLS. Jika persiapan gagal, laporkan revisi tersimpan tetapi tidak aktif. Snapshot lama tetap dipakai.
+3. Tulis snapshot kandidat ke file sementara yang terlindungi, sinkronkan ke disk, lalu promosikan secara atomik sebagai snapshot aktif persisten. Ini titik commit aktivasi: setelahnya pertukaran pointer snapshot di memori harus merupakan operasi tanpa I/O yang tidak dapat gagal secara normal. Acknowledge hanya setelah pertukaran. Status runtime melaporkan ID dari pointer yang benar-benar dipakai; audit membedakan commit, penerapan dan pemulihan.
+4. Restart sebelum commit memakai snapshot lama. Restart setelah commit tetapi sebelum respons memakai snapshot yang sudah di-commit; UI harus memeriksa status jika hasil request tidak pasti. Rekonsiliasi status/audit dari snapshot dan jurnal lokal yang terlindungi; jangan aktifkan revisi Turso hanya karena lebih baru.
+5. Saat koneksi Turso putus, tolak mutasi. Proxy tetap memakai snapshot valid terakhir, dengan pemeriksaan sertifikat dan kebijakan tujuan tetap berjalan. Endpoint status lokal tidak membuka akses publik; sesi yang tidak dapat divalidasi ditolak, bukan dipercaya dari cache. Tanpa snapshot yang valid, readiness proxy gagal dan rute tidak dilayani. Setelah koneksi pulih, tampilkan selisih revisi dan minta aktivasi eksplisit.
+
+## Operasi dan pembuktian teknis
+
+Pisahkan liveness, readiness proxy, dan status DB admin. Catat versi aktif dan hasil apply secara teredaksi. Backup DB serta material TLS/snapshot secara terpisah dan terenkripsi; uji pemulihan bersama agar referensi sertifikat tidak putus. Target deployment awal: satu host Linux dengan volume privat persisten.
+
+Rujukan: [Pingora Proxy](https://docs.rs/pingora-proxy/latest/pingora_proxy/), [Svelte](https://svelte.dev/docs/svelte/overview), [Turso Rust SDK](https://docs.turso.tech/sdk/rust/quickstart). Sebelum implementasi, spike pemilihan dan pembaruan SNI sesuai backend TLS Pingora, publikasi snapshot konsisten untuk HTTP/TLS, dan transaksi compare-and-set pada SDK libSQL terpilih. Uji crash sebelum/sesudah commit serta restore volume; jangan menganggap kemampuan ini sudah terbukti oleh rancangan.

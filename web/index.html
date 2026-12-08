@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="id" data-theme="system" data-radius="soft">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Gravoxy</title>
+    <meta
+      name="description"
+      content="Panel privat untuk mengelola proxy host, akses, sertifikat TLS, dan stream secara imutabel dan teraudit."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      try {
+        const pref = localStorage.getItem('gravoxy_theme');
+        if (pref === 'light' || pref === 'dark' || pref === 'system') {
+          document.documentElement.dataset.theme = pref;
+        }
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

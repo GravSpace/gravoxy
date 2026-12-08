@@ -1,0 +1,226 @@
+//! Runtime configuration, read once at startup from the environment.
+//!
+//! The admin listener and the public listener are configured separately because
+//! they have different trust levels (SYSTEM_ARCHITECTURE). The upstream policy
+//! comes from the environment, never from the database, so a compromised admin
+//! session cannot widen its own network reach (SEC-03).
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use gravoxy_core::{StreamPortPolicy, UpstreamPolicy};
+
+/// Everything the process needs to start.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Where the database, snapshots and TLS material live.
+    pub data_dir: PathBuf,
+    /// Private listener serving the SPA and the API.
+    pub admin_addr: SocketAddr,
+    /// Public listener serving proxied traffic.
+    pub proxy_addr: SocketAddr,
+    /// Operator-owned destination policy.
+    pub upstream_policy: UpstreamPolicy,
+    /// Operator-owned stream listener port allowlist.
+    pub stream_ports: StreamPortPolicy,
+    /// Allowed browser origins, used for the Origin check on mutations.
+    pub allowed_origins: Vec<String>,
+    /// True when `GRAVOXY_ALLOWED_ORIGINS` was explicitly provided by the operator.
+    pub explicit_allowed_origins: bool,
+}
+
+impl Config {
+    /// Read configuration from the environment, applying documented defaults.
+    ///
+    /// # Errors
+    /// Returns an error when a value cannot be parsed, when the policy lists are
+    /// empty, or when the admin listener would be reachable off-host without a
+    /// TLS terminator in front of it.
+    pub fn from_env() -> Result<Self> {
+        let data_dir = std::env::var("GRAVOXY_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("data"));
+
+        let admin_addr = parse_addr("GRAVOXY_ADMIN_ADDR", "127.0.0.1:8787")?;
+        let proxy_addr = parse_addr("GRAVOXY_PROXY_ADDR", "0.0.0.0:8088")?;
+
+        // Default policy: the operator's private ranges, common web ports. This is
+        // a starting point, not a recommendation; real deployments set both vars.
+        let networks = env_list("GRAVOXY_UPSTREAM_NETWORKS")
+            .unwrap_or_else(|| vec!["10.0.0.0/8".to_string(), "192.168.0.0/16".to_string()]);
+        let ports = match std::env::var("GRAVOXY_UPSTREAM_PORTS") {
+            Ok(raw) => raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse::<u16>().context("GRAVOXY_UPSTREAM_PORTS entry"))
+                .collect::<Result<Vec<u16>>>()?,
+            Err(_) => vec![80, 443, 8080, 8443],
+        };
+        let upstream_policy =
+            UpstreamPolicy::new(&networks, &ports).context("upstream policy")?;
+
+        let configured_origins = env_list("GRAVOXY_ALLOWED_ORIGINS").filter(|v| !v.is_empty());
+        let explicit_allowed_origins = configured_origins.is_some();
+        let allowed_origins = configured_origins.unwrap_or_else(|| default_allowed_origins(admin_addr));
+
+        // Gravoxy must never be pointed at itself through the public proxy
+        // (SEC-01, SEC-03). Both listeners are denied as destinations.
+        let upstream_policy = upstream_policy.deny_listeners(&[admin_addr, proxy_addr]);
+
+        let stream_entries = env_list("GRAVOXY_STREAM_PORTS").unwrap_or_default();
+        let stream_ports = StreamPortPolicy::parse_entries(&stream_entries)
+            .context("stream port policy")?
+            .deny_ports(&[admin_addr.port(), proxy_addr.port()]);
+
+        let config = Self {
+            data_dir,
+            admin_addr,
+            proxy_addr,
+            upstream_policy,
+            stream_ports,
+            allowed_origins,
+            explicit_allowed_origins,
+        };
+        config.check_listeners()?;
+        Ok(config)
+    }
+
+    /// Refuse an admin listener that is reachable off-host without TLS.
+    ///
+    /// SEC-01 asks for a private listener with TLS. This build terminates TLS in
+    /// front of the process (a reverse proxy on the same host) rather than in it,
+    /// so the process refuses to be the off-host exposure point itself: a public
+    /// bind would otherwise publish passwords and session cookies in clear text.
+    fn check_listeners(&self) -> Result<()> {
+        let loopback = self.admin_addr.ip().is_loopback()
+            || std::env::var("GRAVOXY_ALLOW_PUBLIC_ADMIN").as_deref() == Ok("1");
+        if !loopback {
+            bail!(
+                "refusing to bind the admin listener to {} without TLS in front of it; \
+                 keep it on loopback and put a TLS terminator in front, or set \
+                 GRAVOXY_ALLOW_PUBLIC_ADMIN=1 if that terminator already exists",
+                self.admin_addr
+            );
+        }
+        if self.admin_addr == self.proxy_addr {
+            bail!("the admin and proxy listeners must not share an address");
+        }
+        Ok(())
+    }
+
+    /// Directory holding the active snapshot file.
+    pub fn snapshot_dir(&self) -> PathBuf {
+        self.data_dir.join("snapshots")
+    }
+
+    /// Directory holding TLS material, referenced but never copied into a revision.
+    pub fn tls_dir(&self) -> PathBuf {
+        self.data_dir.join("tls")
+    }
+
+    /// Directory holding private API tokens (e.g. Cloudflare) with 0600 permissions.
+    pub fn secrets_dir(&self) -> PathBuf {
+        self.data_dir.join("secrets")
+    }
+
+    /// Directory holding redacted runtime log files.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data_dir.join("logs")
+    }
+
+    /// Path of the libSQL database file.
+    pub fn database_path(&self) -> PathBuf {
+        self.data_dir.join("gravoxy.db")
+    }
+}
+
+fn default_allowed_origins(admin_addr: SocketAddr) -> Vec<String> {
+    let mut origins = vec![format!("http://{admin_addr}"), format!("https://{admin_addr}")];
+    if is_loopback(admin_addr.ip()) {
+        let port = admin_addr.port();
+        for host in ["127.0.0.1", "localhost", "[::1]"] {
+            for scheme in ["http", "https"] {
+                let candidate = format!("{scheme}://{host}:{port}");
+                if !origins.iter().any(|o| o == &candidate) {
+                    origins.push(candidate);
+                }
+            }
+        }
+    }
+    origins
+}
+
+fn parse_addr(var: &str, default: &str) -> Result<SocketAddr> {
+    let raw = std::env::var(var).unwrap_or_else(|_| default.to_string());
+    raw.parse()
+        .with_context(|| format!("{var} must be an address like 127.0.0.1:8787, got {raw}"))
+}
+
+fn env_list(var: &str) -> Option<Vec<String>> {
+    std::env::var(var).ok().map(|raw| {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+/// Where the built SPA lives. Missing in development, where Vite serves it.
+pub fn static_dir(data_dir: &Path) -> PathBuf {
+    let from_env = std::env::var("GRAVOXY_STATIC_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("web/dist"));
+    if from_env.exists() {
+        return from_env;
+    }
+    let beside_data = data_dir.join("public");
+    if beside_data.exists() {
+        return beside_data;
+    }
+    from_env
+}
+
+/// Whether an address counts as loopback for the bootstrap gate.
+pub fn is_loopback(addr: IpAddr) -> bool {
+    match addr {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()) || v6.is_loopback(),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_loopback_should_accept_v4_and_mapped_v6() {
+        assert!(is_loopback("127.0.0.1".parse().unwrap()));
+        assert!(is_loopback("::1".parse().unwrap()));
+        assert!(is_loopback("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(!is_loopback("10.0.0.1".parse().unwrap()));
+        assert!(!is_loopback("::ffff:10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn snapshot_paths_should_live_under_data_dir() {
+        let cfg = Config {
+            data_dir: PathBuf::from("/var/lib/gravoxy"),
+            admin_addr: "127.0.0.1:8787".parse().unwrap(),
+            proxy_addr: "0.0.0.0:8088".parse().unwrap(),
+            upstream_policy: UpstreamPolicy::new(&["10.0.0.0/8".to_string()], &[80]).unwrap(),
+            stream_ports: StreamPortPolicy::default(),
+            allowed_origins: Vec::new(),
+            explicit_allowed_origins: false,
+        };
+        assert_eq!(
+            cfg.snapshot_dir(),
+            PathBuf::from("/var/lib/gravoxy/snapshots")
+        );
+        assert_eq!(cfg.tls_dir(), PathBuf::from("/var/lib/gravoxy/tls"));
+        assert_eq!(cfg.database_path(), PathBuf::from("/var/lib/gravoxy/gravoxy.db"));
+    }
+}
