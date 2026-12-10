@@ -1,6 +1,7 @@
 //! RFC 8555 ACMEv2 client using `reqwest` and `ring` ES256 JWS.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
@@ -17,6 +18,8 @@ pub struct Directory {
     pub new_nonce: String,
     pub new_account: String,
     pub new_order: String,
+    /// Advertised by Let's Encrypt and any RFC 8555-compliant server.
+    pub revoke_cert: Option<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -177,21 +180,54 @@ impl AcmeClient {
         Ok(())
     }
 
+    /// Poll an order until every authorization is valid.
+    ///
+    /// `ready` counts as done here: the CSR has not been submitted yet, so the
+    /// server cannot have issued a certificate for this order.
     pub async fn poll_order(&mut self, order_url: &str) -> Result<OrderResponse> {
-        for _ in 0..30 {
-            let (_, body) = self.signed_post_kid(order_url, None).await?;
+        self.poll_order_until(order_url, Duration::from_secs(120), true)
+            .await
+    }
+
+    /// Poll an order after finalize until the certificate is actually issued.
+    ///
+    /// Only `valid` counts: a `ready` order after finalize has no certificate
+    /// URL yet, and returning early is what produced "missing ACME certificate
+    /// URL after finalization".
+    async fn poll_order_until_valid(&mut self, order_url: &str) -> Result<OrderResponse> {
+        self.poll_order_until(order_url, Duration::from_secs(180), false)
+            .await
+    }
+
+    async fn poll_order_until(
+        &mut self,
+        order_url: &str,
+        timeout: Duration,
+        ready_is_done: bool,
+    ) -> Result<OrderResponse> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let (headers, body) = self.signed_post_kid(order_url, None).await?;
             let order: OrderResponse =
                 serde_json::from_slice(&body).context("decode polled ACME order")?;
-            match order.status.as_str() {
-                "ready" | "valid" => return Ok(order),
-                "invalid" => {
+            match poll_outcome(&order.status, ready_is_done) {
+                PollOutcome::Done => return Ok(order),
+                PollOutcome::Invalid => {
                     let detail = self.collect_order_failure(&order).await;
                     anyhow::bail!("{detail}");
                 }
-                _ => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
+                PollOutcome::Pending => {}
             }
+            if Instant::now() >= deadline {
+                anyhow::bail!(
+                    "ACME order polling timed out after {}s (status: {})",
+                    timeout.as_secs(),
+                    order.status
+                );
+            }
+            let wait = retry_after(&headers).unwrap_or(Duration::from_secs(2));
+            tokio::time::sleep(wait).await;
         }
-        anyhow::bail!("ACME order validation timed out")
     }
 
     async fn collect_order_failure(&mut self, order: &OrderResponse) -> String {
@@ -221,12 +257,30 @@ impl AcmeClient {
     ) -> Result<String> {
         let payload = serde_json::json!({ "csr": B64URL.encode(csr_der) });
         let _ = self.signed_post_kid(finalize_url, Some(&payload)).await?;
-        let valid_order = self.poll_order(order_url).await?;
+        let valid_order = self.poll_order_until_valid(order_url).await?;
         let cert_url = valid_order
             .certificate
             .context("missing ACME certificate URL after finalization")?;
         let (_, pem_bytes) = self.signed_post_kid(&cert_url, None).await?;
         String::from_utf8(pem_bytes).context("ACME certificate chain is not UTF-8 PEM")
+    }
+
+    /// Ask the CA to revoke a certificate (RFC 8555 §7.6).
+    ///
+    /// `reason` follows the ACME reason codes; `None` lets the CA record the
+    /// revocation without asserting a cause.
+    pub async fn revoke_certificate(&mut self, cert_der: &[u8], reason: Option<u32>) -> Result<()> {
+        let url = self
+            .directory
+            .revoke_cert
+            .clone()
+            .context("ACME directory does not advertise revokeCert")?;
+        let mut payload = serde_json::json!({ "certificate": B64URL.encode(cert_der) });
+        if let Some(reason) = reason {
+            payload["reason"] = serde_json::json!(reason);
+        }
+        let _ = self.signed_post_kid(&url, Some(&payload)).await?;
+        Ok(())
     }
 
     async fn signed_post_jwk(
@@ -330,6 +384,37 @@ async fn fetch_nonce(http: &Client, url: &str) -> Result<String> {
         .context("missing replay-nonce header")
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PollOutcome {
+    Done,
+    Invalid,
+    Pending,
+}
+
+/// Decide what a polled order status means.
+///
+/// `ready` is only terminal before finalize. After finalize the order must reach
+/// `valid`, because a still-`ready` order carries no certificate URL.
+fn poll_outcome(status: &str, ready_is_done: bool) -> PollOutcome {
+    match status {
+        "valid" => PollOutcome::Done,
+        "ready" if ready_is_done => PollOutcome::Done,
+        "invalid" => PollOutcome::Invalid,
+        _ => PollOutcome::Pending,
+    }
+}
+
+/// Delay the server asked for, clamped so polling stays responsive and bounded.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let raw = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim();
+    let seconds: u64 = raw.parse().ok()?;
+    Some(Duration::from_secs(seconds).clamp(Duration::from_secs(2), Duration::from_secs(30)))
+}
+
 async fn load_or_create_account_key(path: &Path) -> Result<EcdsaKeyPair> {
     let rng = SystemRandom::new();
     let der = if let Ok(bytes) = tokio::fs::read(path).await {
@@ -380,7 +465,10 @@ fn format_authz_failure(authz: &Authorization) -> Option<String> {
         ));
     }
     if authz.status == "invalid" {
-        return Some(format!("[{}] authorization invalid", authz.identifier.value));
+        return Some(format!(
+            "[{}] authorization invalid",
+            authz.identifier.value
+        ));
     }
     None
 }
@@ -418,6 +506,36 @@ mod tests {
         let (jwk, thumb) = ec_jwk_and_thumbprint(&pt).unwrap();
         assert_eq!(jwk["kty"], "EC");
         assert_eq!(thumb.len(), 43);
+    }
+
+    #[test]
+    fn poll_outcome_should_only_accept_ready_before_finalize() {
+        // Before finalize, `ready` means every authorization passed.
+        assert_eq!(poll_outcome("ready", true), PollOutcome::Done);
+        // After finalize, `ready` has no certificate URL yet; keep polling.
+        assert_eq!(poll_outcome("ready", false), PollOutcome::Pending);
+        assert_eq!(poll_outcome("valid", false), PollOutcome::Done);
+        assert_eq!(poll_outcome("valid", true), PollOutcome::Done);
+        assert_eq!(poll_outcome("processing", false), PollOutcome::Pending);
+        assert_eq!(poll_outcome("invalid", true), PollOutcome::Invalid);
+    }
+
+    #[test]
+    fn retry_after_should_clamp_to_the_polling_window() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert!(retry_after(&headers).is_none());
+
+        headers.insert(reqwest::header::RETRY_AFTER, "5".parse().unwrap());
+        assert_eq!(retry_after(&headers), Some(Duration::from_secs(5)));
+
+        headers.insert(reqwest::header::RETRY_AFTER, "600".parse().unwrap());
+        assert_eq!(retry_after(&headers), Some(Duration::from_secs(30)));
+
+        headers.insert(
+            reqwest::header::RETRY_AFTER,
+            "Wed, 21 Oct 2015 07:28:00 GMT".parse().unwrap(),
+        );
+        assert!(retry_after(&headers).is_none());
     }
 
     #[test]

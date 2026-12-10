@@ -212,33 +212,78 @@ pub async fn store_material(
     let chain_path = tls_dir.join(format!("{id}.chain.pem"));
     let key_path = tls_dir.join(format!("{id}.key.pem"));
 
-    tokio::fs::write(&chain_path, chain_pem)
-        .await
-        .with_context(|| format!("write {}", chain_path.display()))?;
-    write_private(&key_path, key_pem.as_bytes()).await?;
+    // Each file is staged and renamed, so a handshake can never read a truncated
+    // chain or key. The pair is still swapped by two renames, so a handshake in
+    // the microseconds between them fails closed instead of serving a mismatch.
+    write_atomic(&chain_path, chain_pem.as_bytes(), None).await?;
+    write_atomic(&key_path, key_pem.as_bytes(), Some(0o600)).await?;
 
     Ok(format!("tls/{id}.key.pem"))
 }
 
-async fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut options = tokio::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
+/// Delete stored material for a certificate, leaving a revoked id unservable.
+pub async fn remove_material(tls_dir: &Path, id: &CertificateId) -> Result<()> {
+    for path in [
+        tls_dir.join(format!("{id}.chain.pem")),
+        tls_dir.join(format!("{id}.key.pem")),
+    ] {
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("remove {}", path.display()));
+            }
+        }
     }
-    use tokio::io::AsyncWriteExt;
-    let mut file = options
-        .open(path)
-        .await
-        .with_context(|| format!("open {} for writing", path.display()))?;
-    file.write_all(bytes)
-        .await
-        .with_context(|| format!("write {}", path.display()))?;
-    file.flush().await.context("flush key file")?;
     Ok(())
 }
 
+/// Extract the leaf (first) certificate DER bytes from a PEM chain.
+pub fn leaf_der_from_chain(chain_pem: &str) -> Result<Vec<u8>> {
+    let mut reader = std::io::Cursor::new(chain_pem.as_bytes());
+    let mut certs = rustls_pemfile::certs(&mut reader)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .context("certificate chain is not valid PEM")?;
+    if certs.is_empty() {
+        anyhow::bail!("certificate chain contains no certificate");
+    }
+    Ok(certs.remove(0).to_vec())
+}
+
+async fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("tls-material");
+    let tmp = path.with_file_name(format!(".{name}.tmp"));
+
+    {
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            options.mode(mode);
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        use tokio::io::AsyncWriteExt;
+        let mut file = options
+            .open(&tmp)
+            .await
+            .with_context(|| format!("open {}", tmp.display()))?;
+        file.write_all(bytes)
+            .await
+            .with_context(|| format!("write {}", tmp.display()))?;
+        file.sync_all()
+            .await
+            .with_context(|| format!("sync {}", tmp.display()))?;
+    }
+
+    tokio::fs::rename(&tmp, path)
+        .await
+        .with_context(|| format!("rename {} to {}", tmp.display(), path.display()))?;
+    Ok(())
+}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -344,6 +389,26 @@ mod tests {
     fn decode_should_recover_pkcs8_bytes() {
         let der = decode_pkcs8(KEY).unwrap();
         assert!(!der.is_empty());
+    }
+
+    #[test]
+    fn leaf_der_should_be_the_first_certificate() {
+        let der = leaf_der_from_chain(CHAIN).unwrap();
+        assert!(X509Certificate::from_der(&der).is_ok());
+    }
+
+    #[tokio::test]
+    async fn remove_material_should_delete_both_files_and_tolerate_absence() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = CertificateId::new("cert_5678").unwrap();
+        store_material(dir.path(), &id, CHAIN, KEY).await.unwrap();
+
+        remove_material(dir.path(), &id).await.unwrap();
+
+        assert!(!dir.path().join("cert_5678.chain.pem").exists());
+        assert!(!dir.path().join("cert_5678.key.pem").exists());
+        // A second revoke is not an error: the material is already gone.
+        remove_material(dir.path(), &id).await.unwrap();
     }
 
     #[test]

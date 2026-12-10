@@ -74,7 +74,7 @@
                   <button type="button" disabled={readOnly} onclick={() => onToggleStream(index)} class="gx-btn-outline">
                     {s.enabled ? 'Nonaktifkan' : 'Aktifkan'}
                   </button>
-                  <button type="button" disabled={readOnly} onclick={() => onRemoveStream(index)} class="gx-btn-outline text-status-danger">Hapus</button>
+                  <button type="button" disabled={readOnly} onclick={() => onRemoveStream(index)} class="gx-btn-ghost-danger">Hapus</button>
                 </div>
               </td>
             </tr>
@@ -85,6 +85,7 @@
   {/if}
 {:else if drafts.length === 0}
   <EmptyState
+    compact
     icon="layer"
     title="Draf host kosong pada filter ini"
     description="Tambahkan konfigurasi Proxy, Load Balance, Redirect, atau 404 Host baru untuk mulai menyusun revisi."
@@ -115,7 +116,7 @@
                 <button type="button" disabled={readOnly} onclick={() => onToggleHost(index)} class="gx-btn-outline">
                   {d.enabled ? 'Nonaktifkan' : 'Aktifkan'}
                 </button>
-                <button type="button" disabled={readOnly} onclick={() => onRemoveHost(index)} class="gx-btn-outline text-status-danger">Hapus</button>
+                <button type="button" disabled={readOnly} onclick={() => onRemoveHost(index)} class="gx-btn-ghost-danger">Hapus</button>
               </div>
             </td>
           </tr>

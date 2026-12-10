@@ -56,7 +56,7 @@
   }
 </script>
 
-<div class="min-h-dvh bg-chrome text-text">
+<div class="flex min-h-dvh flex-col bg-surface text-text">
   <a
     href="#main"
     class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-text"
@@ -64,17 +64,17 @@
     Lompat ke konten utama
   </a>
 
-  <header class="bg-chrome text-chrome-text">
+  <header class="sticky top-0 z-30 border-b border-chrome-border bg-chrome text-chrome-text">
     <div class="mx-auto flex max-w-[1440px] flex-nowrap items-center justify-between gap-3 px-4 py-2.5 md:px-6">
       <div class="flex min-w-0 shrink-0 items-center gap-3">
         <button
           type="button"
           onclick={() => go('dashboard')}
-          class="inline-flex min-h-11 items-center gap-2.5 rounded-control px-1.5 text-base font-semibold tracking-tight text-chrome-text transition-opacity hover:opacity-90"
+          class="inline-flex min-h-10 items-center gap-2.5 rounded-control px-1.5 text-base font-semibold tracking-tight text-chrome-text transition-opacity hover:opacity-90"
         >
           <span
             aria-hidden="true"
-            class="inline-flex size-7 items-center justify-center rounded-lg bg-[#2563eb] text-xs font-semibold text-white"
+            class="inline-flex size-7 items-center justify-center rounded-[7px] bg-chrome-accent text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
           >
             G
           </span>
@@ -91,11 +91,11 @@
             type="button"
             onclick={() => go('hosts')}
             title="Status snapshot aktif"
-            class="hidden min-h-11 items-center gap-2 whitespace-nowrap rounded-control border border-chrome-border bg-chrome-surface/90 px-3 text-xs font-medium text-chrome-text transition-colors hover:border-chrome-muted sm:inline-flex"
+            class="hidden min-h-9 items-center gap-2 whitespace-nowrap rounded-control border border-chrome-border bg-chrome-surface px-3 text-xs font-medium text-chrome-text transition-colors hover:border-chrome-muted sm:inline-flex"
           >
             <span
               aria-hidden="true"
-              class="size-2 shrink-0 rounded-full {status.snapshot.ready ? 'bg-[#4ade80]' : 'bg-[#facc15]'}"
+              class="size-1.5 shrink-0 rounded-full {status.snapshot.ready ? 'bg-[#4cc38a]' : 'bg-[#eab308]'}"
             ></span>
             <span>{status.snapshot.ready ? 'Aktif' : 'Belum aktif'}</span>
           </button>
@@ -112,7 +112,7 @@
 
         <button
           type="button"
-          class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-control border border-chrome-border bg-chrome-surface px-3 text-sm font-medium text-chrome-text whitespace-nowrap lg:hidden"
+          class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-control border border-chrome-border bg-chrome-surface px-3 text-sm font-medium text-chrome-text whitespace-nowrap lg:hidden"
           aria-expanded={menuOpen}
           aria-controls="primary-nav"
           onclick={() => (menuOpen = !menuOpen)}
@@ -122,7 +122,7 @@
       </div>
     </div>
 
-    <div class="border-t border-chrome-border/50">
+    <div class="border-t border-chrome-border">
       <div class="mx-auto max-w-[1440px] px-4 md:px-6">
         <nav
           id="primary-nav"
@@ -137,11 +137,11 @@
                   type="button"
                   onclick={() => go(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  class="relative inline-flex min-h-11 w-full items-center gap-2 whitespace-nowrap rounded-control px-3 text-left text-sm font-medium transition-colors duration-150 lg:w-auto {active
-                    ? 'border border-chrome-border bg-chrome-surface text-chrome-text shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                  class="relative inline-flex min-h-9 w-full items-center gap-2 whitespace-nowrap rounded-control px-3 text-left text-sm font-medium transition-colors duration-150 lg:w-auto {active
+                    ? 'border border-chrome-border bg-chrome-surface text-chrome-text shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                     : 'border border-transparent text-chrome-muted hover:bg-chrome-surface/60 hover:text-chrome-text'}"
                 >
-                  <Icons name={item.icon} size={16} class={active ? 'text-chrome-accent' : ''} />
+                  <Icons name={item.icon} size={15} class={active ? 'text-chrome-accent' : ''} />
                   <span>{item.label}</span>
                 </button>
               </li>
@@ -149,17 +149,17 @@
           </ul>
 
           {#if menuOpen && status}
-            <div class="mt-2.5 border-t border-chrome-border/60 pt-2.5 sm:hidden">
+            <div class="mt-2.5 border-t border-chrome-border pt-2.5 sm:hidden">
               <button
                 type="button"
                 onclick={() => go('hosts')}
-                class="inline-flex min-h-11 w-full items-center justify-between rounded-control border border-chrome-border bg-chrome-surface px-3 text-xs font-medium text-chrome-text"
+                class="inline-flex min-h-10 w-full items-center justify-between rounded-control border border-chrome-border bg-chrome-surface px-3 text-xs font-medium text-chrome-text"
               >
                 <span>Status snapshot</span>
                 <span class="inline-flex items-center gap-2">
                   <span
                     aria-hidden="true"
-                    class="size-2 rounded-full {status.snapshot.ready ? 'bg-[#4ade80]' : 'bg-[#facc15]'}"
+                    class="size-1.5 rounded-full {status.snapshot.ready ? 'bg-[#4cc38a]' : 'bg-[#eab308]'}"
                   ></span>
                   <span>{status.snapshot.ready ? 'Aktif' : 'Belum aktif'}</span>
                 </span>
@@ -171,12 +171,7 @@
     </div>
   </header>
 
-  <div class="mx-auto max-w-[1440px] px-2 pb-6 pt-1 md:px-4">
-    <main
-      id="main"
-      class="min-h-[calc(100dvh-6.75rem)] rounded-[22px] border border-chrome-border/60 bg-surface px-4 py-6 text-text md:px-7 md:py-7"
-    >
-      {@render children()}
-    </main>
-  </div>
+  <main id="main" class="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 md:px-6 md:py-8">
+    {@render children()}
+  </main>
 </div>

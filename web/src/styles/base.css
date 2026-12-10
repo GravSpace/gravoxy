@@ -1,0 +1,64 @@
+@layer base {
+  *:focus-visible {
+    outline: 2px solid var(--token-focus);
+    outline-offset: 2px;
+  }
+
+  html {
+    background: var(--token-surface);
+    color: var(--token-text);
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--token-surface);
+    color: var(--token-text);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  * {
+    min-width: 0;
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+}
+
+@keyframes gx-fade-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gx-dialog-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

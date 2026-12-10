@@ -104,11 +104,6 @@
         icon="lock"
         title="Belum ada Access List"
         description="Buat daftar aturan IP/CIDR dan akun Basic Auth untuk melindungi Proxy Host sensitif."
-        actionLabel={readOnly ? undefined : 'Tambah Access List'}
-        onAction={() => {
-          editing = null;
-          modalOpen = true;
-        }}
       />
     {:else}
       <div class="overflow-x-auto">
@@ -162,7 +157,7 @@
                       <button
                         type="button"
                         onclick={() => (deleteTarget = item)}
-                        class="gx-btn-outline text-status-danger"
+                        class="gx-btn-ghost-danger"
                       >
                         Hapus
                       </button>

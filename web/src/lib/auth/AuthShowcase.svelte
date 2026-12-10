@@ -33,7 +33,7 @@
     <div class="flex items-center gap-3">
       <span
         aria-hidden="true"
-        class="inline-flex size-9 items-center justify-center rounded-control bg-accent text-sm font-bold text-accent-text"
+        class="inline-flex size-8 items-center justify-center rounded-[7px] bg-chrome-accent text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
       >
         G
       </span>
@@ -42,14 +42,14 @@
         <p class="text-xs text-chrome-muted">Edge Proxy Control Plane</p>
       </div>
     </div>
-    <span class="rounded-control border border-chrome-border bg-chrome-surface px-2.5 py-1 text-xs font-medium text-chrome-muted">
+    <span class="rounded-[6px] border border-chrome-border bg-chrome-surface px-2.5 py-1 font-mono text-xs text-chrome-muted">
       Snapshot Atomik
     </span>
   </div>
 
   <div class="my-auto space-y-6 py-8">
     <div class="space-y-3">
-      <p class="text-3xl font-semibold tracking-tight text-chrome-text">
+      <p class="text-3xl font-semibold leading-tight tracking-tight text-chrome-text">
         Kontrol rute proxy dan TLS dengan revisi yang dapat diaudit.
       </p>
       <p class="max-w-md text-sm leading-relaxed text-chrome-muted">
@@ -59,19 +59,19 @@
     </div>
 
     <div class="rounded-panel border border-chrome-border bg-chrome-surface p-5">
-      <div class="flex items-center justify-between gap-2 border-b border-chrome-border pb-4 text-xs font-medium text-chrome-muted">
+      <div class="flex items-center justify-between gap-2.5 border-b border-chrome-border pb-4 text-xs font-medium text-chrome-muted">
         <span class="inline-flex items-center gap-1.5 text-chrome-text">
-          <Icons name="layer" size={14} />
+          <Icons name="layer" size={14} class="text-chrome-muted" />
           <span>1. Draf</span>
         </span>
         <span aria-hidden="true" class="h-px flex-1 bg-chrome-border"></span>
         <span class="inline-flex items-center gap-1.5 text-chrome-text">
-          <Icons name="security-safe" size={14} />
+          <Icons name="security-safe" size={14} class="text-chrome-muted" />
           <span>2. Tinjau Diff</span>
         </span>
         <span aria-hidden="true" class="h-px flex-1 bg-chrome-border"></span>
         <span class="inline-flex items-center gap-1.5 text-chrome-text">
-          <Icons name="activity" size={14} />
+          <Icons name="activity" size={14} class="text-chrome-accent" />
           <span>3. Aktif</span>
         </span>
       </div>
@@ -79,7 +79,7 @@
       <ul class="mt-4 space-y-3.5">
         {#each capabilities as item (item.title)}
           <li class="flex items-start gap-3">
-            <span class="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-control border border-chrome-border bg-chrome text-chrome-text">
+            <span class="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-control border border-chrome-border bg-chrome text-chrome-muted">
               <Icons name={item.icon} size={15} />
             </span>
             <div>

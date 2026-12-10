@@ -156,13 +156,13 @@
       </div>
     </div>
 
-    <div class="gx-inset p-3 text-xs leading-relaxed text-text-muted">
+    <div class="gx-inset border-l-2 border-l-accent p-3 text-xs leading-relaxed text-text-muted">
       {#if mode === 'letsencrypt_http01'}
-        Pastikan domain mengarah ke IP publik server ini dan port <span class="font-mono text-text">80</span> dapat mencapai listener proxy Gravoxy. Domain lokal (<span class="font-mono text-text">.local</span> / IP privat) akan ditolak oleh Let's Encrypt.
+        Pastikan domain mengarah ke IP publik server ini dan port <code class="text-text">80</code> dapat mencapai listener proxy Gravoxy. Domain lokal (<code class="text-text">.local</code> / IP privat) akan ditolak oleh Let's Encrypt.
       {:else if mode === 'letsencrypt_dns_cf'}
-        Gravoxy membuat record TXT <span class="font-mono text-text">_acme-challenge</span> otomatis lewat Cloudflare API dan menunggu propagasi DNS sebelum validasi.
+        Gravoxy membuat record TXT <code class="text-text">_acme-challenge</code> otomatis lewat Cloudflare API dan menunggu propagasi DNS sebelum validasi.
       {:else}
-        Memerlukan Cloudflare Origin CA Key (<span class="font-mono text-text">v1.0-...</span>). Sertifikat ini tepercaya oleh proxy Cloudflare (mode SSL Full Strict).
+        Memerlukan Cloudflare Origin CA Key (<code class="text-text">v1.0-...</code>). Sertifikat ini tepercaya oleh proxy Cloudflare (mode SSL Full Strict).
       {/if}
     </div>
 

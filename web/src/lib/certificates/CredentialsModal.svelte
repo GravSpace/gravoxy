@@ -1,12 +1,11 @@
 <script lang="ts">
   import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
   import { Input } from '@ui-sdk/svelte/input';
-  import { PasswordInput, PasswordInputControl, PasswordInputToggle } from '@ui-sdk/svelte/password-input';
   import * as api from '../api';
   import type { CredentialProvider, CredentialView } from '../types';
-  import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
+  import PasswordField from '../ui/PasswordField.svelte';
   import SelectField from '../ui/SelectField.svelte';
 
   const providerOptions = [
@@ -121,7 +120,7 @@
                 type="button"
                 disabled={busy}
                 onclick={() => remove(cred.id)}
-                class="gx-btn-outline text-status-danger"
+                class="gx-btn-ghost-danger"
               >
                 Hapus
               </button>
@@ -156,21 +155,13 @@
 
       <Field>
         <FieldLabel for="cred-secret" class="block text-sm font-medium">API Token / Origin CA Key</FieldLabel>
-        <PasswordInput bind:value={secret} class="mt-1 flex items-center gap-2">
-          <PasswordInputControl
-            id="cred-secret"
-            placeholder="v1.0-..."
-            class="gx-input flex-1 font-mono"
-          />
-          <PasswordInputToggle
-            aria-label="Lihat atau sembunyikan rahasia"
-            class="gx-btn-outline min-w-11 px-2.5"
-          >
-            {#snippet children(state)}
-              <Icons name={state.visible ? 'eye-off' : 'eye'} size={16} />
-            {/snippet}
-          </PasswordInputToggle>
-        </PasswordInput>
+        <PasswordField
+          id="cred-secret"
+          bind:value={secret}
+          placeholder="v1.0-..."
+          mono
+          toggleLabel="Lihat atau sembunyikan rahasia"
+        />
       </Field>
 
       <Field>

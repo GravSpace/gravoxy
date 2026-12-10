@@ -2,7 +2,6 @@
   import { Button } from '@ui-sdk/svelte/button';
   import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
   import { Input } from '@ui-sdk/svelte/input';
-  import { PasswordInput, PasswordInputControl, PasswordInputToggle } from '@ui-sdk/svelte/password-input';
   import * as api from './api';
   import { RequestError } from './api';
   import AuthShowcase from './auth/AuthShowcase.svelte';
@@ -10,6 +9,7 @@
   import type { SessionBody, StatusBody, ThemePreference } from './types';
   import Icons from './ui/Icons.svelte';
   import InlineError from './ui/InlineError.svelte';
+  import PasswordField from './ui/PasswordField.svelte';
 
   interface Props {
     status: StatusBody | null;
@@ -117,14 +117,9 @@
   <main class="flex flex-1 flex-col justify-between px-4 py-6 sm:px-8 lg:px-12">
     <AuthTopBar {theme} {onThemeChange} />
 
-    <div class="mx-auto my-auto w-full max-w-[27rem] py-6">
-      <div class="mb-4 inline-flex items-center gap-2 rounded-control border border-hairline bg-surface-raised px-3 py-1 text-xs font-medium text-text-muted">
-        <Icons name={mode === 'setup' ? 'user' : 'lock'} size={14} />
-        <span>{mode === 'setup' ? 'Registrasi Administrator Pertama' : 'Akses Panel Kontrol'}</span>
-      </div>
-
+    <div class="mx-auto my-auto w-full max-w-[26rem] py-6">
       <div class="gx-card gx-enter p-6 sm:p-7">
-        <h1 class="text-2xl font-semibold tracking-tight">
+        <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">
           {mode === 'setup' ? 'Siapkan administrator' : 'Masuk ke Gravoxy'}
         </h1>
         <p class="mt-1.5 text-sm leading-relaxed text-text-muted">
@@ -174,7 +169,7 @@
                 required
                 bind:value={email}
                 placeholder="operator@example.com"
-                class="min-h-11 w-full rounded-control border border-border bg-surface pl-10 pr-3 py-2 text-base text-text"
+                class="gx-input pl-10"
               />
             </div>
             <InlineError messages={fieldErrors.email ? [fieldErrors.email] : []} />
@@ -195,7 +190,7 @@
                   enterkeyhint="next"
                   bind:value={displayName}
                   placeholder="Operator Utama"
-                  class="min-h-11 w-full rounded-control border border-border bg-surface pl-10 pr-3 py-2 text-base text-text"
+                  class="gx-input pl-10"
                 />
               </div>
             </Field>
@@ -205,32 +200,15 @@
             <FieldLabel for={mode === 'setup' ? 'setup-password' : 'login-password'} class="block text-sm font-medium">
               Kata sandi
             </FieldLabel>
-            <PasswordInput
+            <PasswordField
+              id={mode === 'setup' ? 'setup-password' : 'login-password'}
+              name="password"
               bind:value={password}
               autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
-              class="mt-1.5 flex items-center gap-2"
-            >
-              <div class="relative flex-1">
-                <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted">
-                  <Icons name="key" size={16} />
-                </span>
-                <PasswordInputControl
-                  id={mode === 'setup' ? 'setup-password' : 'login-password'}
-                  name="password"
-                  required
-                  enterkeyhint={mode === 'setup' ? 'next' : 'done'}
-                  class="min-h-11 w-full rounded-control border border-border bg-surface pl-10 pr-3 py-2 text-base text-text"
-                />
-              </div>
-              <PasswordInputToggle
-                aria-label="Tampilkan atau sembunyikan kata sandi"
-                class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-control border border-border bg-surface px-2.5 text-text hover:bg-surface-raised"
-              >
-                {#snippet children(state)}
-                  <Icons name={state.visible ? 'eye-off' : 'eye'} size={16} />
-                {/snippet}
-              </PasswordInputToggle>
-            </PasswordInput>
+              required
+              enterkeyhint={mode === 'setup' ? 'next' : 'done'}
+              leadingIcon="key"
+            />
             {#if mode === 'setup'}
               <FieldDescription class="mt-1.5 flex items-center gap-1.5 text-xs {passwordStrong ? 'text-status-success' : 'text-text-muted'}">
                 <Icons name="check" size={14} />
@@ -255,7 +233,7 @@
                   enterkeyhint="done"
                   required
                   bind:value={confirmPassword}
-                  class="min-h-11 w-full rounded-control border border-border bg-surface pl-10 pr-3 py-2 text-base text-text"
+                  class="gx-input pl-10"
                 />
               </div>
               <InlineError messages={fieldErrors.confirm ? [fieldErrors.confirm] : []} />
@@ -265,7 +243,7 @@
           <Button
             type="submit"
             disabled={busy || adminUnavailable}
-            class="mt-1 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-accent px-4 py-2 text-sm font-semibold text-accent-text disabled:opacity-50"
+            class="gx-btn-primary mt-1 w-full"
           >
             <span>
               {busy

@@ -25,6 +25,9 @@ pub struct CertificateRecord {
     pub credential_id: Option<String>,
     pub last_renewed_at: Option<String>,
     pub last_error: Option<String>,
+    pub renewal_failures: i64,
+    /// Earliest instant the scheduler may try this certificate again.
+    pub next_attempt_at: Option<String>,
 }
 
 /// Insert certificate metadata. The key itself was written by the caller.
@@ -118,7 +121,8 @@ pub async fn update_renewed_certificate(
     conn.execute(
         "UPDATE certificates
          SET dns_names = ?1, not_before = ?2, not_after = ?3, fingerprint = ?4,
-             last_renewed_at = ?5, last_error = NULL
+             last_renewed_at = ?5, last_error = NULL, renewal_failures = 0,
+             next_attempt_at = NULL
          WHERE id = ?6",
         libsql::params![
             serde_json::to_string(&cert.dns_names).context("encode dns names")?,
@@ -134,16 +138,47 @@ pub async fn update_renewed_certificate(
     Ok(())
 }
 
-/// Record a non-secret renewal failure message on a certificate.
-pub async fn record_renewal_error(conn: &Connection, id: &str, message: &str) -> Result<()> {
+/// Record a non-secret renewal failure message and back off the next attempt.
+///
+/// Backoff starts at 6 hours and doubles per consecutive failure, capped at 24
+/// hours, so a permanent failure (revoked token, wrong DNS) stops hammering the
+/// ACME server on every pass.
+pub async fn record_renewal_error(
+    conn: &Connection,
+    id: &str,
+    message: &str,
+    at: OffsetDateTime,
+) -> Result<OffsetDateTime> {
     let safe = message.chars().take(180).collect::<String>();
+    let mut rows = conn
+        .query(
+            "SELECT renewal_failures FROM certificates WHERE id = ?1",
+            libsql::params![id.to_string()],
+        )
+        .await
+        .context("read renewal failures")?;
+    let previous = match rows.next().await? {
+        Some(row) => row.get::<i64>(0)?,
+        None => 0,
+    };
+    let failures = previous.saturating_add(1);
+    let next_attempt = at + renewal_backoff(failures);
     conn.execute(
-        "UPDATE certificates SET last_error = ?1 WHERE id = ?2",
-        libsql::params![safe, id.to_string()],
+        "UPDATE certificates
+         SET last_error = ?1, renewal_failures = ?2, next_attempt_at = ?3
+         WHERE id = ?4",
+        libsql::params![safe, failures, ts(next_attempt)?, id.to_string()],
     )
     .await
     .context("record renewal error")?;
-    Ok(())
+    Ok(next_attempt)
+}
+
+/// Delay before retrying a certificate that has failed `failures` times in a row.
+fn renewal_backoff(failures: i64) -> time::Duration {
+    let doublings = failures.saturating_sub(1).clamp(0, 4) as u32;
+    let hours = 6i64.saturating_mul(1i64 << doublings).min(24);
+    time::Duration::hours(hours)
 }
 
 /// List core certificate structs for revision validation.
@@ -184,7 +219,8 @@ pub async fn list_certificate_records(conn: &Connection) -> Result<Vec<Certifica
     let mut rows = conn
         .query(
             "SELECT id, label, dns_names, not_before, not_after, fingerprint, revoked,
-                    provider, auto_renew, credential_id, last_renewed_at, last_error
+                    provider, auto_renew, credential_id, last_renewed_at, last_error,
+                    renewal_failures, next_attempt_at
              FROM certificates ORDER BY not_after ASC",
             (),
         )
@@ -207,9 +243,26 @@ pub async fn list_certificate_records(conn: &Connection) -> Result<Vec<Certifica
             credential_id: row.get(9)?,
             last_renewed_at: row.get(10)?,
             last_error: row.get(11)?,
+            renewal_failures: row.get(12)?,
+            next_attempt_at: row.get(13)?,
         });
     }
     Ok(out)
+}
+
+/// Provider of a certificate, or `None` when the record does not exist.
+pub async fn certificate_provider(conn: &Connection, id: &CertificateId) -> Result<Option<String>> {
+    let mut rows = conn
+        .query(
+            "SELECT provider FROM certificates WHERE id = ?1",
+            libsql::params![id.to_string()],
+        )
+        .await
+        .context("read certificate provider")?;
+    match rows.next().await? {
+        Some(row) => Ok(Some(row.get(0)?)),
+        None => Ok(None),
+    }
 }
 
 /// Mark a certificate revoked. Kept outside revisions so rollback cannot un-revoke it.
@@ -245,4 +298,19 @@ pub async fn revoke_certificate(
     .await?;
     tx.commit().await.context("commit revocation")?;
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renewal_backoff_should_start_at_six_hours_and_cap_at_one_day() {
+        assert_eq!(renewal_backoff(1), time::Duration::hours(6));
+        assert_eq!(renewal_backoff(2), time::Duration::hours(12));
+        assert_eq!(renewal_backoff(3), time::Duration::hours(24));
+        assert_eq!(renewal_backoff(4), time::Duration::hours(24));
+        assert_eq!(renewal_backoff(99), time::Duration::hours(24));
+    }
 }

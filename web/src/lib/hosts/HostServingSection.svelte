@@ -68,9 +68,10 @@
     {/if}
   {:else if hosts.length === 0}
     <EmptyState
+      compact
       icon="hosts"
       title="Belum ada host yang melayani trafik pada kategori ini"
-      description="Tambahkan host di bagian Draf Perubahan di bawah, simpan revisi, lalu tinjau selisih sebelum menerapkan."
+      description="Tambahkan host di bagian Draf perubahan di bawah, simpan revisi, lalu tinjau selisih sebelum menerapkan."
     />
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->

@@ -36,8 +36,8 @@
     <div class="flex shrink-0 items-start justify-between gap-4 border-b border-hairline px-6 py-4">
       <div class="flex min-w-0 items-start gap-3">
         {#if icon}
-          <span class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-surface text-text">
-            <Icons name={icon} size={18} />
+          <span class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[8px] border border-hairline bg-surface-inset text-text-muted">
+            <Icons name={icon} size={17} />
           </span>
         {/if}
         <div class="min-w-0">
@@ -51,9 +51,9 @@
       </div>
       <DialogClose
         aria-label="Tutup dialog"
-        class="-mr-1.5 -mt-1 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-[10px] text-text-muted transition-colors hover:bg-surface hover:text-text"
+        class="-mr-1.5 -mt-1 inline-flex size-9 shrink-0 items-center justify-center rounded-[8px] text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
       >
-        <Icons name="x" size={18} />
+        <Icons name="x" size={17} />
       </DialogClose>
     </div>
 

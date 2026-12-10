@@ -109,8 +109,6 @@
         icon="shield"
         title="Belum ada sertifikat TLS"
         description="Terbitkan sertifikat otomatis via Let's Encrypt HTTP-01 / Cloudflare DNS-01, Cloudflare Origin CA, atau impor PEM manual."
-        actionLabel={readOnly ? undefined : 'Terbitkan Otomatis'}
-        onAction={() => (autoOpen = true)}
       />
     {:else}
       <div class="overflow-x-auto">
@@ -140,7 +138,7 @@
                     <p class="mt-0.5 text-xs text-status-success">Auto-renew aktif</p>
                   {/if}
                 </td>
-                <td class="gx-td font-mono text-xs text-text-muted">{cert.not_after.slice(0, 10)}</td>
+                <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted">{cert.not_after.slice(0, 10)}</td>
                 <td class="gx-td">
                   <StatusBadge
                     tone={cert.revoked ? 'danger' : 'success'}
@@ -153,7 +151,7 @@
                     <button
                       type="button"
                       onclick={() => (revokeTarget = cert)}
-                      class="gx-btn-outline text-status-danger"
+                      class="gx-btn-ghost-danger"
                     >
                       Cabut
                     </button>

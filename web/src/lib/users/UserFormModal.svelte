@@ -1,13 +1,12 @@
 <script lang="ts">
   import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
   import { Input } from '@ui-sdk/svelte/input';
-  import { PasswordInput, PasswordInputControl, PasswordInputToggle } from '@ui-sdk/svelte/password-input';
   import { Switch, SwitchThumb } from '@ui-sdk/svelte/switch';
   import * as api from '../api';
   import type { UserRole, UserView } from '../types';
-  import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
+  import PasswordField from '../ui/PasswordField.svelte';
   import SelectField from '../ui/SelectField.svelte';
 
   const roleOptions = [
@@ -164,17 +163,12 @@
     {#if mode === 'create' || mode === 'password'}
       <Field>
         <FieldLabel for="user-password" class="block text-sm font-medium">Password Baru</FieldLabel>
-        <PasswordInput bind:value={password} autoComplete="new-password" class="mt-1 flex items-center gap-2">
-          <PasswordInputControl id="user-password" class="gx-input flex-1" />
-          <PasswordInputToggle
-            aria-label="Lihat atau sembunyikan password"
-            class="gx-btn-outline min-w-11 px-2.5"
-          >
-            {#snippet children(state)}
-              <Icons name={state.visible ? 'eye-off' : 'eye'} size={16} />
-            {/snippet}
-          </PasswordInputToggle>
-        </PasswordInput>
+        <PasswordField
+          id="user-password"
+          bind:value={password}
+          autoComplete="new-password"
+          toggleLabel="Lihat atau sembunyikan password"
+        />
         <FieldDescription class="mt-1 text-xs text-text-muted">Minimal 12 karakter.</FieldDescription>
       </Field>
     {/if}

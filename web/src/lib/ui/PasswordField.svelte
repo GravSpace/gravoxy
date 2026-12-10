@@ -1,0 +1,57 @@
+<script lang="ts">
+  import { PasswordInput, PasswordInputControl, PasswordInputToggle } from '@ui-sdk/svelte/password-input';
+  import type { IconName } from './iconsax-paths';
+  import Icons from './Icons.svelte';
+
+  interface Props {
+    id: string;
+    name?: string;
+    value: string;
+    placeholder?: string;
+    autoComplete?: 'current-password' | 'new-password' | 'off';
+    required?: boolean;
+    enterkeyhint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send';
+    leadingIcon?: IconName;
+    mono?: boolean;
+    toggleLabel?: string;
+    class?: string;
+  }
+
+  let {
+    id,
+    name,
+    value = $bindable(),
+    placeholder,
+    autoComplete = 'off',
+    required = false,
+    enterkeyhint,
+    leadingIcon,
+    mono = false,
+    toggleLabel = 'Tampilkan atau sembunyikan kata sandi',
+    class: className = 'mt-1.5',
+  }: Props = $props();
+</script>
+
+<PasswordInput bind:value {autoComplete} class="relative block {className}">
+  {#if leadingIcon}
+    <span class="pointer-events-none absolute left-3.5 top-1/2 z-10 -translate-y-1/2 text-text-muted">
+      <Icons name={leadingIcon} size={16} />
+    </span>
+  {/if}
+  <PasswordInputControl
+    {id}
+    {name}
+    {placeholder}
+    {required}
+    {enterkeyhint}
+    class="gx-input pr-11 {leadingIcon ? 'pl-10' : ''} {mono ? 'font-mono' : ''}"
+  />
+  <PasswordInputToggle
+    aria-label={toggleLabel}
+    class="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
+  >
+    {#snippet children(state)}
+      <Icons name={state.visible ? 'eye-off' : 'eye'} size={16} />
+    {/snippet}
+  </PasswordInputToggle>
+</PasswordInput>

@@ -9,6 +9,7 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import SelectField from '../ui/SelectField.svelte';
   import StatusBadge from '../ui/StatusBadge.svelte';
+  import { formatTimestamp } from '../ui/format';
 
   const outcomeOptions = [
     { value: '', label: 'Semua Hasil' },
@@ -100,17 +101,11 @@
   <InlineError messages={error ? [error] : []} />
 
   <Tabs value={tab} onValueChange={(v) => (tab = v as 'audit' | 'revisions')}>
-    <TabsList class="inline-flex rounded-control border border-hairline bg-surface-raised p-1">
-      <TabsTab
-        value="audit"
-        class="min-h-11 rounded-control px-4 text-sm font-medium text-text-muted data-[selected]:bg-accent data-[selected]:text-accent-text"
-      >
+    <TabsList>
+      <TabsTab value="audit">
         Event Audit ({events.length})
       </TabsTab>
-      <TabsTab
-        value="revisions"
-        class="min-h-11 rounded-control px-4 text-sm font-medium text-text-muted data-[selected]:bg-accent data-[selected]:text-accent-text"
-      >
+      <TabsTab value="revisions">
         Riwayat Revisi ({revisions.length})
       </TabsTab>
     </TabsList>
@@ -149,7 +144,7 @@
             class="w-36"
             onChange={() => void load()}
           />
-          <button type="submit" class="gx-btn-primary">Cari</button>
+          <button type="submit" class="gx-btn-outline">Cari</button>
         </form>
       </div>
 
@@ -172,7 +167,9 @@
             <tbody class="divide-y divide-hairline">
               {#each events as ev (ev.id)}
                 <tr class="transition-colors hover:bg-surface/60">
-                  <td class="gx-td font-mono text-xs text-text-muted whitespace-nowrap">{ev.created_at}</td>
+                  <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted" title={ev.created_at}>
+                    {formatTimestamp(ev.created_at)}
+                  </td>
                   <td class="gx-td font-medium text-text">{ev.actor}</td>
                   <td class="gx-td font-mono text-xs">{ev.action}</td>
                   <td class="gx-td">
@@ -214,7 +211,9 @@
             {#each revisions as rev (rev.id)}
               <tr class="transition-colors hover:bg-surface/60">
                 <td class="gx-td font-mono text-xs">{rev.id}</td>
-                <td class="gx-td font-mono text-xs text-text-muted">{rev.created_at}</td>
+                <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted" title={rev.created_at}>
+                  {formatTimestamp(rev.created_at)}
+                </td>
                 <td class="gx-td tabular-nums">{rev.host_count} ({rev.enabled_count})</td>
                 <td class="gx-td">
                   <StatusBadge

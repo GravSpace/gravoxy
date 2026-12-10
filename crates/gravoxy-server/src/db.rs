@@ -1,10 +1,10 @@
-//! Database schema and idempotent migrations (v1 -> v2).
+//! Database schema and idempotent migrations (v1 -> v3).
 
 use anyhow::{Context, Result};
 use gravoxy_core::ids::UserId;
 use libsql::Connection;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// Create every table and index, migrating v1 tables cleanly on existing installations.
 pub async fn migrate(conn: &Connection) -> Result<()> {
@@ -81,7 +81,9 @@ pub async fn migrate(conn: &Connection) -> Result<()> {
             auto_renew      INTEGER NOT NULL DEFAULT 0,
             credential_id   TEXT,
             last_renewed_at TEXT,
-            last_error      TEXT
+            last_error      TEXT,
+            renewal_failures INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at TEXT
         );
 
         CREATE TABLE IF NOT EXISTS access_lists (
@@ -138,6 +140,8 @@ pub async fn migrate(conn: &Connection) -> Result<()> {
     ensure_column(conn, "certificates", "credential_id", "TEXT").await?;
     ensure_column(conn, "certificates", "last_renewed_at", "TEXT").await?;
     ensure_column(conn, "certificates", "last_error", "TEXT").await?;
+    ensure_column(conn, "certificates", "renewal_failures", "INTEGER NOT NULL DEFAULT 0").await?;
+    ensure_column(conn, "certificates", "next_attempt_at", "TEXT").await?;
 
     migrate_legacy_admin(conn).await?;
 
@@ -220,7 +224,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn migrate_should_be_idempotent_and_create_v2_tables() {
+    async fn migrate_should_be_idempotent_and_create_v3_tables() {
         let db = libsql::Builder::new_local(":memory:").build().await.unwrap();
         let conn = db.connect().unwrap();
         migrate(&conn).await.unwrap();
@@ -253,6 +257,22 @@ mod tests {
             "users",
         ] {
             assert!(names.contains(&expected.to_string()), "missing {expected}");
+        }
+    }
+
+    #[tokio::test]
+    async fn migrate_should_add_renewal_backoff_columns() {
+        let db = libsql::Builder::new_local(":memory:").build().await.unwrap();
+        let conn = db.connect().unwrap();
+        migrate(&conn).await.unwrap();
+
+        let mut rows = conn.query("PRAGMA table_info(certificates)", ()).await.unwrap();
+        let mut columns = Vec::new();
+        while let Some(row) = rows.next().await.unwrap() {
+            columns.push(row.get::<String>(1).unwrap());
+        }
+        for expected in ["renewal_failures", "next_attempt_at"] {
+            assert!(columns.contains(&expected.to_string()), "missing {expected}");
         }
     }
 }

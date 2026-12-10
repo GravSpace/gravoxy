@@ -12,21 +12,16 @@
     StreamView,
     UserRole,
   } from '../types';
-  import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import StatusBadge from '../ui/StatusBadge.svelte';
   import HostDraftSection from './HostDraftSection.svelte';
   import HostFormModal from './HostFormModal.svelte';
+  import HostRevisionReview from './HostRevisionReview.svelte';
   import HostServingSection from './HostServingSection.svelte';
   import StreamFormModal from './StreamFormModal.svelte';
-  import {
-    emptyHostDraft,
-    emptyStreamDraft,
-    formatRevisionDiff,
-    toHostDraft,
-  } from './host-utils';
+  import { emptyHostDraft, emptyStreamDraft, toHostDraft } from './host-utils';
 
   interface Props {
     status: StatusBody | null;
@@ -172,12 +167,9 @@
 
   <div class="flex flex-wrap items-center justify-between gap-3">
     <Tabs bind:value={tab}>
-      <TabsList aria-label="Filter tipe host" class="flex flex-wrap gap-1 rounded-control border border-hairline bg-surface-raised p-1">
+      <TabsList aria-label="Filter tipe host">
         {#each [['all', 'Semua'], ['proxy', 'Proxy'], ['load_balance', 'Load Balance'], ['redirect', 'Redirect'], ['not_found', '404'], ['streams', 'Streams']] as const as [id, label] (id)}
-          <TabsTab
-            value={id}
-            class="min-h-11 rounded-control px-3 py-1.5 text-sm font-medium text-text-muted data-selected:bg-accent data-selected:text-accent-text"
-          >
+          <TabsTab value={id}>
             {label}
           </TabsTab>
         {/each}
@@ -278,23 +270,20 @@
     />
   </section>
 
-  {#if reviewOpen && pendingId}
-    <section aria-labelledby="review-heading" class="gx-card space-y-3 p-5">
-      <h2 id="review-heading" class="text-base font-semibold">Tinjau selisih sebelum menerapkan</h2>
-      <p class="text-sm text-text-muted">
-        Revisi <span class="gx-chip-mono">{pendingId}</span> tersimpan, belum melayani trafik.
-      </p>
-      <pre class="gx-inset overflow-x-auto p-3.5 font-mono text-xs">{formatRevisionDiff(pendingDiff, servingRevision, drafts, streamDrafts).join('\n')}</pre>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" onclick={() => (confirmApply = true)} disabled={busy} class="gx-btn-primary">
-          Terapkan revisi
-        </button>
-        <button type="button" onclick={() => (reviewOpen = false)} class="gx-btn-outline">
-          Tunda dulu
-        </button>
-      </div>
-    </section>
-  {/if}
+  <HostRevisionReview
+    {reviewOpen}
+    {pendingId}
+    {pendingDiff}
+    {servingRevision}
+    {drafts}
+    {streamDrafts}
+    {busy}
+    {confirmApply}
+    onRequestApply={() => (confirmApply = true)}
+    onDismissReview={() => (reviewOpen = false)}
+    onConfirmApply={applyRevision}
+    onCancelApply={() => (confirmApply = false)}
+  />
 </section>
 
 <HostFormModal
@@ -319,13 +308,4 @@
     streamDrafts = editingStreamIdx !== null ? streamDrafts.map((s, i) => (i === editingStreamIdx ? next : s)) : [...streamDrafts, next];
   }}
   onClose={() => (streamModalOpen = false)}
-/>
-
-<ConfirmAlert
-  open={confirmApply}
-  title="Terapkan revisi sekarang?"
-  body="Revisi ini akan menggantikan snapshot rute aktif untuk semua request baru."
-  confirmLabel="Terapkan"
-  onConfirm={applyRevision}
-  onCancel={() => (confirmApply = false)}
 />

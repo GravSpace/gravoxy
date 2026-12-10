@@ -20,7 +20,7 @@
   <div class="flex items-center gap-2.5 lg:invisible">
     <span
       aria-hidden="true"
-      class="inline-flex size-8 items-center justify-center rounded-control bg-chrome text-sm font-bold text-chrome-text"
+      class="inline-flex size-8 items-center justify-center rounded-[7px] bg-accent text-xs font-semibold text-accent-text"
     >
       G
     </span>
@@ -30,19 +30,19 @@
   <div
     role="group"
     aria-label="Pilih tema tampilan"
-    class="inline-flex items-center gap-1 rounded-control border border-hairline bg-surface-raised p-1"
+    class="inline-flex items-center gap-0.5 rounded-control border border-hairline bg-surface-inset p-1"
   >
     {#each ['system', 'light', 'dark'] as const as pref (pref)}
       <button
         type="button"
         aria-pressed={theme === pref}
         onclick={() => onThemeChange(pref)}
-        class="inline-flex min-h-11 items-center gap-1.5 rounded-control px-2.5 text-xs font-medium transition-colors {theme ===
+        class="inline-flex min-h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-colors {theme ===
         pref
-          ? 'bg-accent text-accent-text'
-          : 'text-text-muted hover:text-text'}"
+          ? 'border border-hairline bg-surface-raised text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+          : 'border border-transparent text-text-muted hover:text-text'}"
       >
-        <Icons name={themeIcon(pref)} size={14} />
+        <Icons name={themeIcon(pref)} size={13} />
         <span>{pref === 'system' ? 'Sistem' : pref === 'light' ? 'Terang' : 'Gelap'}</span>
       </button>
     {/each}

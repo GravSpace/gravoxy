@@ -6,6 +6,7 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import SelectField from '../ui/SelectField.svelte';
   import StatusBadge from '../ui/StatusBadge.svelte';
+  import { formatTimestamp } from '../ui/format';
 
   const streamOptions = [
     { value: '', label: 'Semua Stream' },
@@ -112,7 +113,7 @@
             class="gx-input pl-9"
           />
         </div>
-        <button type="submit" class="gx-btn-primary">Filter</button>
+        <button type="submit" class="gx-btn-outline">Filter</button>
       </form>
     </div>
 
@@ -134,7 +135,9 @@
           <tbody class="divide-y divide-hairline font-mono text-xs">
             {#each logs as entry, idx (idx)}
               <tr class="transition-colors hover:bg-surface/60">
-                <td class="gx-td text-text-muted whitespace-nowrap">{entry.timestamp}</td>
+                <td class="gx-td tabular-nums whitespace-nowrap text-text-muted" title={entry.timestamp}>
+                  {formatTimestamp(entry.timestamp)}
+                </td>
                 <td class="gx-td"><span class="gx-chip-mono">{entry.stream}</span></td>
                 <td class="gx-td">
                   <StatusBadge tone={levelTone(entry.level)} label={entry.level} />

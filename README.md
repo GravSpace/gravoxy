@@ -103,7 +103,9 @@ Ini MVP yang jujur tentang apa yang belum ada:
 
 - **Satu administrator, satu node.** Multi-user, multi-tenant, dan HA di luar cakupan
   PRD.
-- **Tidak ada ACME.** Sertifikat dan DNS dikelola di luar Gravoxy, sesuai PRD.
+- **ACME terbatas pada Let's Encrypt.** HTTP-01 (in-memory challenge) dan DNS-01
+  Cloudflare didukung bersama Cloudflare Origin CA; DNS-01 untuk provider lain belum.
+  Revoke menandai metadata, menghapus material, dan memanggil `revokeCert` ke CA.
 - **Tanpa wildcard routing.** Cakupan wildcard pada sertifikat didukung (RFC 6125,
   satu label); routing wildcard tidak.
 - **Body upstream dibuffer** hingga 16 MB, bukan di-stream. Cukup untuk MVP; relay

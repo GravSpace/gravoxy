@@ -47,6 +47,9 @@ async fn main() -> Result<()> {
         .context("open libSQL database")?;
     let conn = database.connect().context("connect to database")?;
     db::migrate(&conn).await?;
+    if let Err(err) = acme::purge_revoked_material(&conn, &config.tls_dir()).await {
+        tracing::warn!(error = %err, "failed to purge revoked certificate material");
+    }
 
     let (snapshots, warning) = snapshot_store::SnapshotStore::open(&config.snapshot_dir())?;
     if let Some(reason) = warning {

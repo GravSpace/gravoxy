@@ -195,9 +195,12 @@
             </Field>
           {/if}
 
-          <div class="grid gap-3 sm:grid-cols-2">
-            <div class="gx-inset flex items-center justify-between gap-3 p-3.5">
-              <span class="text-sm font-medium">Auto-Renew Aktif</span>
+          <div class="gx-switch-group">
+            <div class="gx-switch-row">
+              <div>
+                <p class="text-sm font-medium">Auto-Renew Aktif</p>
+                <p class="text-xs text-text-muted">Perbarui sertifikat ACME otomatis sebelum kedaluwarsa</p>
+              </div>
               <Switch
                 disabled={!canEdit}
                 checked={settings.auto_renew_enabled}
@@ -209,8 +212,11 @@
                 <SwitchThumb />
               </Switch>
             </div>
-            <div class="gx-inset flex items-center justify-between gap-3 p-3.5">
-              <span class="text-sm font-medium">Access Log Proxy Aktif</span>
+            <div class="gx-switch-row">
+              <div>
+                <p class="text-sm font-medium">Access Log Proxy Aktif</p>
+                <p class="text-xs text-text-muted">Catat permintaan trafik HTTP masuk sesuai retensi log</p>
+              </div>
               <Switch
                 disabled={!canEdit}
                 checked={settings.access_log_enabled}
@@ -249,23 +255,26 @@
         <dl class="mt-4 divide-y divide-hairline text-sm">
           <div class="py-3">
             <dt class="text-xs font-medium text-text-muted">Listener Admin / Proxy</dt>
-            <dd class="mt-1 font-mono text-xs">{envPolicy.admin_addr} · {envPolicy.proxy_addr}</dd>
+            <dd class="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-text">
+              <span class="gx-chip-mono">{envPolicy.admin_addr}</span>
+              <span class="gx-chip-mono">{envPolicy.proxy_addr}</span>
+            </dd>
           </div>
           <div class="py-3">
-            <dt class="text-xs font-medium text-text-muted">GRAVOXY_UPSTREAM_NETWORKS</dt>
-            <dd class="mt-1 font-mono text-xs break-all">
+            <dt class="font-mono text-xs text-text-muted">GRAVOXY_UPSTREAM_NETWORKS</dt>
+            <dd class="mt-1 font-mono text-xs leading-relaxed text-text break-all">
               {envPolicy.upstream_networks.length > 0 ? envPolicy.upstream_networks.join(', ') : '(kosong / tertutup)'}
             </dd>
           </div>
           <div class="py-3">
-            <dt class="text-xs font-medium text-text-muted">GRAVOXY_UPSTREAM_PORTS</dt>
-            <dd class="mt-1 font-mono text-xs">
+            <dt class="font-mono text-xs text-text-muted">GRAVOXY_UPSTREAM_PORTS</dt>
+            <dd class="mt-1 font-mono text-xs leading-relaxed text-text">
               {envPolicy.upstream_ports.length > 0 ? envPolicy.upstream_ports.join(', ') : '(default)'}
             </dd>
           </div>
           <div class="py-3">
-            <dt class="text-xs font-medium text-text-muted">GRAVOXY_STREAM_PORTS</dt>
-            <dd class="mt-1 font-mono text-xs">
+            <dt class="font-mono text-xs text-text-muted">GRAVOXY_STREAM_PORTS</dt>
+            <dd class="mt-1 font-mono text-xs leading-relaxed text-text">
               {envPolicy.stream_ports.length > 0 ? envPolicy.stream_ports.join(', ') : '(nonaktif / tidak diizinkan)'}
             </dd>
           </div>

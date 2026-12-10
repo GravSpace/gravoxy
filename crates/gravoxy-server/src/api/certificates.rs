@@ -273,6 +273,33 @@ pub async fn revoke_cert(
     .await
     {
         Ok(()) => {
+            // Tell the CA first: it needs the chain that is still on disk. Only
+            // ACME-issued certificates belong to our account; imported and
+            // Cloudflare Origin CA certificates have nothing to revoke there.
+            let provider = crate::store::certificates::certificate_provider(&state.db, &id)
+                .await
+                .ok()
+                .flatten();
+            if matches!(
+                provider.as_deref(),
+                Some("letsencrypt_http" | "letsencrypt_dns_cloudflare")
+            ) {
+                if let Err(err) =
+                    acme::revoke_at_ca(&state.db, &state.tls_dir, &state.secrets_dir, &id).await
+                {
+                    tracing::warn!(certificate = %id, error = %err, "ACME revocation at the CA failed");
+                    state.logs.record(
+                        "acme",
+                        "warn",
+                        &format!("CA revocation failed for {id}: {err}"),
+                    );
+                }
+            }
+            if let Err(err) = tls::remove_material(&state.tls_dir, &id).await {
+                tracing::warn!(certificate = %id, error = %err, "failed to delete revoked material");
+            }
+            // Forget last: a handshake that lands between the delete and the
+            // forget would otherwise re-cache the certificate from disk.
             state.tls_cache.forget(&id);
             StatusCode::NO_CONTENT.into_response()
         }

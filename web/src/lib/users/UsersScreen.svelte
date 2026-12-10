@@ -164,7 +164,7 @@
                         <button
                           type="button"
                           onclick={() => (deleteTarget = user)}
-                          class="gx-btn-outline text-status-danger"
+                          class="gx-btn-ghost-danger"
                         >
                           Hapus
                         </button>
