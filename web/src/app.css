@@ -3,4 +3,5 @@
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/components.css";
-@import "./styles/ui-sdk.css";
+@import "./styles/ui-sdk-controls.css";
+@import "./styles/ui-sdk-overlays.css";

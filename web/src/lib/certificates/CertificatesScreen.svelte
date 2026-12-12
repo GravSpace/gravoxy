@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { CertificateView, CredentialView, UserRole } from '../types';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
@@ -49,10 +50,12 @@
 
   async function confirmRevoke() {
     if (!revokeTarget) return;
+    const label = revokeTarget.label;
     try {
       await api.revokeCertificate(revokeTarget.id);
       revokeTarget = null;
       await load();
+      toast.success('Sertifikat dicabut', { description: label });
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gagal mencabut sertifikat.';
       revokeTarget = null;
@@ -81,11 +84,11 @@
           <span>Kredensial Cloudflare ({credentials.length})</span>
         </button>
         <button type="button" onclick={() => (manualOpen = true)} class="gx-btn-outline">
-          <span>Impor Manual</span>
+          <span>Impor manual</span>
         </button>
         <button type="button" onclick={() => (autoOpen = true)} class="gx-btn-primary">
           <Icons name="plus" size={16} />
-          <span>Terbitkan Otomatis</span>
+          <span>Terbitkan otomatis</span>
         </button>
       {/if}
     {/snippet}
@@ -96,8 +99,8 @@
   <section class="gx-card overflow-hidden">
     <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
       <div class="flex items-center gap-2">
-        <Icons name="shield" size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold">Sertifikat Tersimpan</h2>
+        <Icons name="shield" size={16} class="text-accent" />
+        <h2 class="text-base font-medium text-text">Sertifikat Tersimpan</h2>
       </div>
       <span class="gx-chip-mono tabular-nums">{certs.length} sertifikat</span>
     </div>
@@ -111,7 +114,8 @@
         description="Terbitkan sertifikat otomatis via Let's Encrypt HTTP-01 / Cloudflare DNS-01, Cloudflare Origin CA, atau impor PEM manual."
       />
     {:else}
-      <div class="overflow-x-auto">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div role="region" aria-label="Tabel sertifikat TLS" tabindex="0" class="gx-table-wrap">
         <table class="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
@@ -124,10 +128,10 @@
           </thead>
           <tbody class="divide-y divide-hairline">
             {#each certs as cert (cert.id)}
-              <tr class="transition-colors hover:bg-surface/60">
+              <tr class="transition-colors hover:bg-surface">
                 <td class="gx-td">
                   <p class="font-medium text-text">{cert.label}</p>
-                  <p class="mt-0.5 font-mono text-xs text-text-muted">{cert.dns_names.join(', ')}</p>
+                  <p class="mt-0.5 font-mono text-xs break-all text-text-muted">{cert.dns_names.join(', ')}</p>
                   {#if cert.last_error}
                     <p class="mt-1 text-xs text-status-danger">{cert.last_error}</p>
                   {/if}
@@ -138,7 +142,9 @@
                     <p class="mt-0.5 text-xs text-status-success">Auto-renew aktif</p>
                   {/if}
                 </td>
-                <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted">{cert.not_after.slice(0, 10)}</td>
+                <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted">
+                  {cert.not_after.slice(0, 10)}
+                </td>
                 <td class="gx-td">
                   <StatusBadge
                     tone={cert.revoked ? 'danger' : 'success'}
@@ -176,7 +182,7 @@
   open={revokeTarget !== null}
   title="Cabut Sertifikat TLS?"
   body={revokeTarget ? `Sertifikat "${revokeTarget.label}" tidak dapat dipakai oleh aktivasi revisi baru setelah dicabut.` : ''}
-  confirmLabel="Cabut Sertifikat"
+  confirmLabel="Cabut sertifikat"
   danger
   onConfirm={confirmRevoke}
   onCancel={() => (revokeTarget = null)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { AccessListView, UserRole } from '../types';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
@@ -44,8 +45,10 @@
   async function handleSave(payload: AccessListPayload) {
     if (editing) {
       await api.updateAccessList(editing.id, payload);
+      toast.success('Access List diperbarui', { description: payload.name });
     } else {
       await api.createAccessList(payload);
+      toast.success('Access List ditambahkan', { description: payload.name });
     }
     modalOpen = false;
     await load();
@@ -53,10 +56,12 @@
 
   async function handleDelete() {
     if (!deleteTarget) return;
+    const name = deleteTarget.name;
     try {
       await api.deleteAccessList(deleteTarget.id);
       deleteTarget = null;
       await load();
+      toast.success('Access List dihapus', { description: name });
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gagal menghapus Access List.';
       deleteTarget = null;
@@ -91,8 +96,8 @@
   <section class="gx-card overflow-hidden">
     <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
       <div class="flex items-center gap-2">
-        <Icons name="lock" size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold">Daftar Access List</h2>
+        <Icons name="lock" size={16} class="text-accent" />
+        <h2 class="text-base font-medium text-text">Daftar Access List</h2>
       </div>
       <span class="gx-chip-mono tabular-nums">{items.length} daftar</span>
     </div>
@@ -106,7 +111,8 @@
         description="Buat daftar aturan IP/CIDR dan akun Basic Auth untuk melindungi Proxy Host sensitif."
       />
     {:else}
-      <div class="overflow-x-auto">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div role="region" aria-label="Tabel Access Lists" tabindex="0" class="gx-table-wrap">
         <table class="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
@@ -119,7 +125,7 @@
           </thead>
           <tbody class="divide-y divide-hairline">
             {#each items as item (item.id)}
-              <tr class="transition-colors hover:bg-surface/60">
+              <tr class="transition-colors hover:bg-surface">
                 <td class="gx-td font-medium text-text">{item.name}</td>
                 <td class="gx-td">
                   <StatusBadge
@@ -132,7 +138,7 @@
                     <span class="text-text-muted">—</span>
                   {:else}
                     <div class="flex flex-wrap gap-1.5">
-                      {#each item.clients as rule, idx (idx)}
+                      {#each item.clients as rule, idx (`${idx}-${rule.cidr}`)}
                         <span class="gx-chip-mono">{rule.action}:{rule.cidr}</span>
                       {/each}
                     </div>

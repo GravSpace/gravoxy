@@ -32,76 +32,57 @@
   let fieldErrors = $state<{ email?: string; password?: string; confirm?: string }>({});
 
   $effect(() => {
-    if (status?.bootstrap_required) {
-      mode = 'setup';
-    }
+    if (status?.bootstrap_required) mode = 'setup';
   });
 
   const adminUnavailable = $derived(status !== null && !status.database.reachable);
   const passwordStrong = $derived(password.length >= 12);
 
-  async function submitLogin(event: SubmitEvent) {
-    event.preventDefault();
-    formError = null;
-    correlation = null;
-    fieldErrors = {};
-
-    const cleanEmail = email.trim().toLowerCase();
+  function validateForm(cleanEmail: string): boolean {
     if (!cleanEmail || !cleanEmail.includes('@')) {
       fieldErrors = { email: 'Masukkan alamat email yang valid.' };
-      return;
+      return false;
     }
-    if (!password) {
-      fieldErrors = { password: 'Kata sandi wajib diisi.' };
-      return;
-    }
-
-    busy = true;
-    try {
-      const session = await api.login(cleanEmail, password);
-      onSignedIn(session);
-    } catch (error) {
-      if (error instanceof RequestError) {
-        formError = error.message;
-        correlation = error.correlation || null;
-      } else {
-        formError = 'Terjadi kesalahan yang tidak terduga.';
+    if (mode === 'login') {
+      if (!password) {
+        fieldErrors = { password: 'Kata sandi wajib diisi.' };
+        return false;
       }
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function submitSetup(event: SubmitEvent) {
-    event.preventDefault();
-    formError = null;
-    correlation = null;
-    fieldErrors = {};
-
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      fieldErrors = { email: 'Masukkan alamat email administrator yang valid.' };
-      return;
+      return true;
     }
     if (password.length < 12) {
       fieldErrors = { password: 'Kata sandi minimal 12 karakter.' };
-      return;
+      return false;
     }
     if (password !== confirmPassword) {
       fieldErrors = { confirm: 'Kedua kata sandi tidak sama.' };
-      return;
+      return false;
     }
+    return true;
+  }
+
+  async function handleSubmit(event: SubmitEvent) {
+    event.preventDefault();
+    formError = null;
+    correlation = null;
+    fieldErrors = {};
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!validateForm(cleanEmail)) return;
 
     busy = true;
     try {
-      await api.bootstrap(cleanEmail, displayName.trim() || (cleanEmail.split('@')[0] ?? 'Admin'), password);
+      if (mode === 'setup') {
+        const label = displayName.trim() || (cleanEmail.split('@')[0] ?? 'Admin');
+        await api.bootstrap(cleanEmail, label, password);
+      }
       const session = await api.login(cleanEmail, password);
       onSignedIn(session);
     } catch (error) {
       if (error instanceof RequestError) {
         formError = error.message;
         correlation = error.correlation || null;
-        if (error.code === 'conflict') mode = 'login';
+        if (mode === 'setup' && error.code === 'conflict') mode = 'login';
       } else {
         formError = 'Terjadi kesalahan yang tidak terduga.';
       }
@@ -118,37 +99,33 @@
     <AuthTopBar {theme} {onThemeChange} />
 
     <div class="mx-auto my-auto w-full max-w-[26rem] py-6">
-      <div class="gx-card gx-enter p-6 sm:p-7">
-        <h1 class="text-xl font-semibold tracking-tight sm:text-2xl">
+      <div class="gx-card gx-enter p-6 sm:p-8">
+        <h1 class="text-2xl font-medium tracking-tight text-text">
           {mode === 'setup' ? 'Siapkan administrator' : 'Masuk ke Gravoxy'}
         </h1>
         <p class="mt-1.5 text-sm leading-relaxed text-text-muted">
           {#if mode === 'setup'}
-            Belum ada administrator. Daftarkan akun pengelola pertama dari mesin tempat Gravoxy berjalan.
+            Belum ada administrator. Daftarkan akun pertama dari mesin tempat Gravoxy berjalan.
           {:else}
-            Masuk menggunakan email dan kata sandi untuk mengelola host, akses, dan sertifikat TLS.
+            Gunakan email dan kata sandi operator untuk mengelola rute, akses, dan TLS.
           {/if}
         </p>
 
         {#if adminUnavailable}
-          <div role="alert" class="mt-4 rounded-control border border-status-danger bg-surface p-4 text-sm">
+          <div role="alert" class="mt-5 rounded-control border border-status-danger bg-status-danger-bg p-4 text-sm">
             <p class="font-medium text-status-danger">Koneksi database bermasalah.</p>
             <p class="mt-1 text-text-muted">
               Sesi admin tidak dapat diverifikasi saat database tidak terjangkau. Proxy publik tetap
               berjalan bila snapshot terakhir tersedia.
             </p>
-            <Button
-              type="button"
-              onclick={onRetryStatus}
-              class="mt-3 inline-flex min-h-11 items-center gap-2 rounded-control border border-border bg-surface-raised px-3 py-2 text-sm font-medium text-text"
-            >
+            <Button type="button" onclick={onRetryStatus} class="gx-btn-outline mt-3">
               <Icons name="refresh" size={16} />
               <span>Periksa status lagi</span>
             </Button>
           </div>
         {/if}
 
-        <form class="mt-5 flex flex-col gap-4" onsubmit={mode === 'setup' ? submitSetup : submitLogin} novalidate>
+        <form class="mt-6 flex flex-col gap-4" onsubmit={handleSubmit} novalidate>
           <InlineError messages={formError ? [formError] : []} id="auth-error" />
 
           <Field name="email" invalid={fieldErrors.email ? true : undefined}>
@@ -212,7 +189,7 @@
             {#if mode === 'setup'}
               <FieldDescription class="mt-1.5 flex items-center gap-1.5 text-xs {passwordStrong ? 'text-status-success' : 'text-text-muted'}">
                 <Icons name="check" size={14} />
-                <span>Minimal 12 karakter.</span>
+                <span>Minimal 12 karakter</span>
               </FieldDescription>
             {/if}
             <InlineError messages={fieldErrors.password ? [fieldErrors.password] : []} />
@@ -240,11 +217,7 @@
             </Field>
           {/if}
 
-          <Button
-            type="submit"
-            disabled={busy || adminUnavailable}
-            class="gx-btn-primary mt-1 w-full"
-          >
+          <Button type="submit" disabled={busy || adminUnavailable} class="gx-btn-primary mt-1 w-full">
             <span>
               {busy
                 ? mode === 'setup'
@@ -266,19 +239,17 @@
       </div>
 
       <p class="mt-4 text-center text-xs text-text-muted">
-        {#if mode === 'setup'}
-          Registrasi publik dinonaktifkan demi keamanan. Admin dapat menambahkan operator lain melalui menu Users.
-        {:else}
-          Akun operator baru dikelola oleh Administrator melalui menu Users setelah masuk.
-        {/if}
+        {mode === 'setup'
+          ? 'Registrasi publik dinonaktifkan. Admin dapat menambah operator dari menu Users.'
+          : 'Akun operator dikelola oleh Administrator melalui menu Users.'}
       </p>
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
-      <span>Gravoxy {status ? `v${status.version}` : ''}</span>
+      <span class="font-mono">Gravoxy {status ? `v${status.version}` : ''}</span>
       <span>
         {#if status}
-          Snapshot: {status.snapshot.ready ? 'Siap' : 'Belum aktif'}
+          Snapshot: {status.snapshot.ready ? 'Siap melayani' : 'Belum aktif'}
         {:else}
           Menghubungkan ke panel…
         {/if}

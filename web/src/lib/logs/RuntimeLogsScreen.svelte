@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Input } from '@ui-sdk/svelte/input';
   import * as api from '../api';
   import type { RuntimeLogEntry } from '../types';
   import Icons from '../ui/Icons.svelte';
@@ -9,7 +10,7 @@
   import { formatTimestamp } from '../ui/format';
 
   const streamOptions = [
-    { value: '', label: 'Semua Stream' },
+    { value: '', label: 'Semua stream' },
     { value: 'proxy', label: 'proxy' },
     { value: 'admin', label: 'admin' },
     { value: 'acme', label: 'acme' },
@@ -17,7 +18,7 @@
   ];
 
   const levelOptions = [
-    { value: '', label: 'Semua Level' },
+    { value: '', label: 'Semua level' },
     { value: 'info', label: 'info' },
     { value: 'warn', label: 'warn' },
     { value: 'error', label: 'error' },
@@ -77,8 +78,8 @@
   <section class="gx-card overflow-hidden">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-4">
       <div class="flex items-center gap-2">
-        <Icons name="terminal" size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold">Entri Log Terbaru ({logs.length})</h2>
+        <Icons name="terminal" size={16} class="text-accent" />
+        <h2 class="text-base font-medium text-text">Entri Log Terbaru ({logs.length})</h2>
       </div>
       <form
         onsubmit={(e) => {
@@ -105,7 +106,7 @@
           <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
             <Icons name="search" size={15} />
           </span>
-          <input
+          <Input
             type="search"
             aria-label="Cari pesan log"
             bind:value={search}
@@ -122,7 +123,8 @@
     {:else if logs.length === 0}
       <p class="p-5 text-sm text-text-muted">Belum ada entri log yang cocok dengan filter saat ini.</p>
     {:else}
-      <div class="overflow-x-auto">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div role="region" aria-label="Tabel log runtime" tabindex="0" class="gx-table-wrap">
         <table class="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
@@ -133,8 +135,8 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-hairline font-mono text-xs">
-            {#each logs as entry, idx (idx)}
-              <tr class="transition-colors hover:bg-surface/60">
+            {#each logs as entry, idx (`${idx}-${entry.timestamp}`)}
+              <tr class="transition-colors hover:bg-surface">
                 <td class="gx-td tabular-nums whitespace-nowrap text-text-muted" title={entry.timestamp}>
                   {formatTimestamp(entry.timestamp)}
                 </td>
@@ -142,7 +144,7 @@
                 <td class="gx-td">
                   <StatusBadge tone={levelTone(entry.level)} label={entry.level} />
                 </td>
-                <td class="gx-td break-all">{entry.message}</td>
+                <td class="gx-td break-all text-text">{entry.message}</td>
               </tr>
             {/each}
           </tbody>

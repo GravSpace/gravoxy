@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { UserRole, UserView } from '../types';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
@@ -49,10 +50,12 @@
 
   async function confirmDelete() {
     if (!deleteTarget) return;
+    const email = deleteTarget.email;
     try {
       await api.deleteUser(deleteTarget.id);
       deleteTarget = null;
       await load();
+      toast.success('Pengguna dihapus', { description: email });
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gagal menghapus user.';
       deleteTarget = null;
@@ -77,7 +80,7 @@
           class="gx-btn-primary"
         >
           <Icons name="plus" size={16} />
-          <span>Tambah User</span>
+          <span>Tambah user</span>
         </button>
       {/if}
     {/snippet}
@@ -87,15 +90,15 @@
 
   {#if !isAdmin}
     <section class="gx-card p-6">
-      <h2 class="text-base font-semibold">Akses Terbatas</h2>
+      <h2 class="text-base font-medium text-text">Akses Terbatas</h2>
       <p class="mt-1 text-sm text-text-muted">Hanya pengguna dengan peran Admin yang dapat mengelola akun.</p>
     </section>
   {:else}
     <section class="gx-card overflow-hidden">
       <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
         <div class="flex items-center gap-2">
-          <Icons name="users" size={16} class="text-text-muted" />
-          <h2 class="text-base font-semibold">Daftar Pengguna</h2>
+          <Icons name="users" size={16} class="text-accent" />
+          <h2 class="text-base font-medium text-text">Daftar Pengguna</h2>
         </div>
         <span class="gx-chip-mono tabular-nums">{users.length} akun</span>
       </div>
@@ -105,7 +108,8 @@
       {:else if users.length === 0}
         <p class="p-5 text-sm text-text-muted">Belum ada pengguna terdaftar.</p>
       {:else}
-        <div class="overflow-x-auto">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div role="region" aria-label="Tabel pengguna" tabindex="0" class="gx-table-wrap">
           <table class="w-full border-collapse text-left text-sm">
             <thead>
               <tr>
@@ -117,7 +121,7 @@
             </thead>
             <tbody class="divide-y divide-hairline">
               {#each users as user (user.id)}
-                <tr class="transition-colors hover:bg-surface/60">
+                <tr class="transition-colors hover:bg-surface">
                   <td class="gx-td">
                     <p class="font-medium text-text">
                       {user.display_name}
@@ -158,7 +162,7 @@
                         }}
                         class="gx-btn-outline"
                       >
-                        Reset Password
+                        Reset password
                       </button>
                       {#if user.id !== currentUserId}
                         <button
@@ -193,7 +197,7 @@
   open={deleteTarget !== null}
   title="Hapus Pengguna?"
   body={deleteTarget ? `Akun "${deleteTarget.email}" dan seluruh sesi aktifnya akan dihapus.` : ''}
-  confirmLabel="Hapus User"
+  confirmLabel="Hapus user"
   danger
   onConfirm={confirmDelete}
   onCancel={() => (deleteTarget = null)}

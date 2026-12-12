@@ -37,11 +37,11 @@
       <div class="flex min-w-0 items-start gap-3">
         {#if icon}
           <span class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[8px] border border-hairline bg-surface-inset text-text-muted">
-            <Icons name={icon} size={17} />
+            <Icons name={icon} size={16} />
           </span>
         {/if}
         <div class="min-w-0">
-          <DialogTitle class="text-base font-semibold tracking-tight text-text">{title}</DialogTitle>
+          <DialogTitle class="text-base font-medium tracking-tight text-text">{title}</DialogTitle>
           {#if description}
             <DialogDescription class="mt-0.5 text-xs leading-relaxed text-text-muted">
               {description}
@@ -51,7 +51,7 @@
       </div>
       <DialogClose
         aria-label="Tutup dialog"
-        class="-mr-1.5 -mt-1 inline-flex size-9 shrink-0 items-center justify-center rounded-[8px] text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
+        class="-mr-2 -mt-1.5 inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
       >
         <Icons name="x" size={17} />
       </DialogClose>

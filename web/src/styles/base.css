@@ -9,7 +9,7 @@
     color: var(--token-text);
     font-family: var(--font-sans);
     -webkit-text-size-adjust: 100%;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
   }
 
   body {
@@ -25,8 +25,12 @@
     min-width: 0;
   }
 
-  code {
+  code,
+  kbd {
     font-family: var(--font-mono);
+  }
+
+  code {
     font-size: 0.9em;
   }
 }
@@ -34,7 +38,7 @@
 @keyframes gx-fade-rise {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;

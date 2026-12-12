@@ -1,4 +1,9 @@
 <script lang="ts">
+  import {
+    SegmentedControl,
+    SegmentedControlIndicator,
+    SegmentedControlItem,
+  } from '@ui-sdk/svelte/segmented-control';
   import type { ThemePreference } from '../types';
   import Icons from '../ui/Icons.svelte';
 
@@ -9,42 +14,39 @@
 
   let { theme, onThemeChange }: Props = $props();
 
-  function themeIcon(pref: ThemePreference): 'monitor' | 'sun' | 'moon' {
-    if (pref === 'light') return 'sun';
-    if (pref === 'dark') return 'moon';
-    return 'monitor';
-  }
+  const options: readonly { value: ThemePreference; label: string; icon: 'monitor' | 'sun' | 'moon' }[] = [
+    { value: 'system', label: 'Sistem', icon: 'monitor' },
+    { value: 'light', label: 'Terang', icon: 'sun' },
+    { value: 'dark', label: 'Gelap', icon: 'moon' },
+  ];
 </script>
 
 <div class="flex flex-wrap items-center justify-between gap-3">
   <div class="flex items-center gap-2.5 lg:invisible">
     <span
       aria-hidden="true"
-      class="inline-flex size-8 items-center justify-center rounded-[7px] bg-accent text-xs font-semibold text-accent-text"
+      class="inline-flex size-8 items-center justify-center rounded-[8px] bg-cta text-xs font-semibold text-cta-text"
     >
       G
     </span>
-    <span class="text-base font-semibold tracking-tight">Gravoxy</span>
+    <span class="text-base font-semibold tracking-tight text-text">Gravoxy</span>
   </div>
 
-  <div
-    role="group"
+  <SegmentedControl
     aria-label="Pilih tema tampilan"
-    class="inline-flex items-center gap-0.5 rounded-control border border-hairline bg-surface-inset p-1"
+    value={theme}
+    onValueChange={(next) => {
+      if (next === 'system' || next === 'light' || next === 'dark') {
+        onThemeChange(next);
+      }
+    }}
   >
-    {#each ['system', 'light', 'dark'] as const as pref (pref)}
-      <button
-        type="button"
-        aria-pressed={theme === pref}
-        onclick={() => onThemeChange(pref)}
-        class="inline-flex min-h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-xs font-medium transition-colors {theme ===
-        pref
-          ? 'border border-hairline bg-surface-raised text-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
-          : 'border border-transparent text-text-muted hover:text-text'}"
-      >
-        <Icons name={themeIcon(pref)} size={13} />
-        <span>{pref === 'system' ? 'Sistem' : pref === 'light' ? 'Terang' : 'Gelap'}</span>
-      </button>
+    <SegmentedControlIndicator />
+    {#each options as opt (opt.value)}
+      <SegmentedControlItem value={opt.value}>
+        <Icons name={opt.icon} size={14} />
+        <span>{opt.label}</span>
+      </SegmentedControlItem>
     {/each}
-  </div>
+  </SegmentedControl>
 </div>

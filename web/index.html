@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id" data-theme="system" data-radius="soft">
+<html lang="id" data-theme="system">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -15,6 +15,8 @@
         const pref = localStorage.getItem('gravoxy_theme');
         if (pref === 'light' || pref === 'dark' || pref === 'system') {
           document.documentElement.dataset.theme = pref;
+          const meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.content = pref === 'system' ? 'light dark' : pref;
         }
       } catch {}
     </script>

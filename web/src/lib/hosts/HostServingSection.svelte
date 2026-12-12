@@ -28,8 +28,8 @@
 <section class="gx-card overflow-hidden">
   <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
     <div class="flex items-center gap-2">
-      <Icons name="hosts" size={16} class="text-text-muted" />
-      <h2 class="text-base font-semibold">Sedang melayani</h2>
+      <Icons name="hosts" size={16} class="text-accent" />
+      <h2 class="text-base font-medium text-text">Sedang melayani</h2>
     </div>
     <span class="gx-chip-mono tabular-nums">
       {tab === 'streams' ? `${streams.length} stream` : `${hosts.length} host`}
@@ -40,10 +40,15 @@
     <p class="p-5 text-sm text-text-muted" role="status">Memuat daftar rute aktif…</p>
   {:else if tab === 'streams'}
     {#if streams.length === 0}
-      <p class="p-5 text-sm text-text-muted">Belum ada Stream TCP/UDP yang melayani trafik.</p>
+      <EmptyState
+        compact
+        icon="global"
+        title="Belum ada Stream TCP/UDP aktif"
+        description="Tambahkan stream pada bagian Draf perubahan lalu terapkan revisi."
+      />
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div role="region" aria-label="Tabel stream yang sedang melayani" tabindex="0" class="overflow-x-auto">
+      <div role="region" aria-label="Tabel stream yang sedang melayani" tabindex="0" class="gx-table-wrap">
         <table class="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
@@ -54,7 +59,7 @@
           </thead>
           <tbody class="divide-y divide-hairline">
             {#each streams as s (s.listen_port)}
-              <tr class="transition-colors hover:bg-surface/60">
+              <tr class="transition-colors hover:bg-surface">
                 <td class="gx-td"><span class="gx-chip-mono">:{s.listen_port}</span></td>
                 <td class="gx-td font-mono text-xs break-all">{s.upstream_host}:{s.upstream_port}</td>
                 <td class="gx-td text-text-muted">
@@ -75,21 +80,21 @@
     />
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div role="region" aria-label="Tabel host yang sedang melayani" tabindex="0" class="overflow-x-auto">
+    <div role="region" aria-label="Tabel host yang sedang melayani" tabindex="0" class="gx-table-wrap">
       <table class="w-full border-collapse text-left text-sm">
         <caption class="sr-only">Host yang sedang melayani trafik dari snapshot aktif.</caption>
         <thead>
           <tr>
             <th scope="col" class="gx-th">Hostname</th>
-            <th scope="col" class="gx-th">Mode & Tujuan</th>
-            <th scope="col" class="gx-th">TLS & Proteksi</th>
+            <th scope="col" class="gx-th">Mode & tujuan</th>
+            <th scope="col" class="gx-th">TLS & proteksi</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-hairline">
           {#each hosts as h (h.hostname)}
-            <tr class="transition-colors hover:bg-surface/60">
-              <td class="gx-td font-mono text-xs font-medium break-all">{h.hostname}</td>
-              <td class="gx-td font-mono text-xs text-text-muted break-all">{describeHost(h)}</td>
+            <tr class="transition-colors hover:bg-surface">
+              <td class="gx-td font-mono text-xs font-medium break-all text-text">{h.hostname}</td>
+              <td class="gx-td font-mono text-xs break-all text-text-muted">{describeHost(h)}</td>
               <td class="gx-td">
                 <div class="flex flex-wrap items-center gap-1.5">
                   {#if h.certificate}

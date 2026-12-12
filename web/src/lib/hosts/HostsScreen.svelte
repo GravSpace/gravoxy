@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { Input } from '@ui-sdk/svelte/input';
   import { Tabs, TabsList, TabsTab } from '@ui-sdk/svelte/tabs';
+  import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import { RequestError } from '../api';
   import type {
@@ -17,6 +19,7 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import StatusBadge from '../ui/StatusBadge.svelte';
   import HostDraftSection from './HostDraftSection.svelte';
+  import HostDraftToolbar from './HostDraftToolbar.svelte';
   import HostFormModal from './HostFormModal.svelte';
   import HostRevisionReview from './HostRevisionReview.svelte';
   import HostServingSection from './HostServingSection.svelte';
@@ -43,7 +46,6 @@
   let loading = $state(true);
   let formError = $state<string | null>(null);
   let correlation = $state<string | null>(null);
-  let notice = $state<string | null>(null);
   let busy = $state(false);
 
   let hostModalOpen = $state(false);
@@ -56,9 +58,7 @@
   let reviewOpen = $state(false);
   let confirmApply = $state(false);
 
-  const readOnly = $derived(
-    (status !== null && !status.database.reachable) || role === 'viewer',
-  );
+  const readOnly = $derived((status !== null && !status.database.reachable) || role === 'viewer');
   const activeCerts = $derived(certificates.filter((c) => !c.revoked));
 
   function matchesFilter(item: { hostname: string; host_type: string; load_balance: unknown }): boolean {
@@ -107,7 +107,6 @@
     busy = true;
     formError = null;
     correlation = null;
-    notice = null;
     try {
       const created = await api.createRevision({
         base: status?.active_revision ?? null,
@@ -118,6 +117,9 @@
       const detail = await api.getRevision(created.id);
       pendingDiff = detail.diff;
       reviewOpen = true;
+      toast.info('Revisi tersimpan sebagai kandidat', {
+        description: `Tinjau selisih ${created.id.slice(0, 10)} sebelum menerapkan.`,
+      });
     } catch (error) {
       if (error instanceof RequestError) {
         formError = error.message;
@@ -135,13 +137,16 @@
     busy = true;
     formError = null;
     try {
-      await api.activateRevision(pendingId);
-      notice = 'Revisi diterapkan dan sedang melayani trafik.';
+      const appliedId = pendingId;
+      await api.activateRevision(appliedId);
       pendingId = null;
       pendingDiff = null;
       reviewOpen = false;
       await load();
       onRevisionChanged();
+      toast.success('Snapshot aktif diperbarui', {
+        description: `Revisi ${appliedId.slice(0, 10)} kini melayani trafik.`,
+      });
     } catch (error) {
       formError = error instanceof RequestError ? error.message : 'Gagal menerapkan revisi.';
     } finally {
@@ -149,12 +154,18 @@
       confirmApply = false;
     }
   }
+
+  function mutateHost(filteredIndex: number, updater: (realIdx: number) => void) {
+    const target = filteredDrafts[filteredIndex];
+    if (!target) return;
+    updater(drafts.indexOf(target));
+  }
 </script>
 
 <section class="gx-enter space-y-6">
   <PageHeader
     title="Hosts & Streams"
-    subtitle="Proxy, Load Balance, Redirect, 404, dan TCP/UDP Stream. Perubahan aktif setelah revisi diterapkan."
+    subtitle="Kelola Proxy, Load Balance, Redirect, 404, dan Stream L4. Perubahan aktif setelah revisi diterapkan."
   >
     {#snippet actions()}
       {#if servingRevision}
@@ -169,9 +180,7 @@
     <Tabs bind:value={tab}>
       <TabsList aria-label="Filter tipe host">
         {#each [['all', 'Semua'], ['proxy', 'Proxy'], ['load_balance', 'Load Balance'], ['redirect', 'Redirect'], ['not_found', '404'], ['streams', 'Streams']] as const as [id, label] (id)}
-          <TabsTab value={id}>
-            {label}
-          </TabsTab>
+          <TabsTab value={id}>{label}</TabsTab>
         {/each}
       </TabsList>
     </Tabs>
@@ -180,15 +189,10 @@
       <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
         <Icons name="search" size={16} />
       </span>
-      <input type="search" aria-label="Cari hostname" placeholder="Cari hostname" bind:value={search} class="gx-input pl-9" />
+      <Input type="search" aria-label="Cari hostname" placeholder="Cari hostname" bind:value={search} class="gx-input pl-9" />
     </div>
   </div>
 
-  {#if notice}
-    <div role="status" class="gx-card border-status-success p-4 text-sm font-medium text-status-success">
-      {notice}
-    </div>
-  {/if}
   <InlineError messages={formError ? [formError] : []} />
   {#if correlation}
     <p class="text-xs text-text-muted">ID korelasi: <span class="font-mono">{correlation}</span></p>
@@ -197,76 +201,38 @@
   <HostServingSection {loading} hosts={filteredServing} streams={servingStreams} {tab} />
 
   <section class="gx-card overflow-hidden">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-4">
-      <h2 class="text-base font-semibold">
-        Draf perubahan
-        {#if dirty}
-          <span class="ml-1.5 text-xs font-medium text-status-warning">(belum disimpan)</span>
-        {/if}
-      </h2>
-      <div class="flex flex-wrap gap-2">
-        {#if tab === 'streams'}
-          <button type="button" disabled={readOnly} onclick={() => { editingStreamIdx = null; streamModalOpen = true; }} class="gx-btn-outline">
-            <Icons name="plus" size={16} />
-            <span>Tambah stream</span>
-          </button>
-        {:else}
-          <button type="button" disabled={readOnly} onclick={() => { editingHostIdx = null; hostModalOpen = true; }} class="gx-btn-outline">
-            <Icons name="plus" size={16} />
-            <span>Tambah host</span>
-          </button>
-        {/if}
-        <button
-          type="button"
-          disabled={!dirty || busy}
-          onclick={() => {
-            drafts = serving.map(toHostDraft);
-            streamDrafts = servingStreams.map((s) => ({ ...s }));
-            reviewOpen = false;
-          }}
-          class="gx-btn-outline"
-        >
-          Buang draf
-        </button>
-        <button type="button" disabled={!dirty || readOnly || busy} onclick={saveRevision} class="gx-btn-primary">
-          {busy ? 'Menyimpan…' : 'Simpan revisi'}
-        </button>
-      </div>
-    </div>
+    <HostDraftToolbar
+      {tab}
+      {dirty}
+      {readOnly}
+      {busy}
+      onAddHost={() => {
+        editingHostIdx = null;
+        hostModalOpen = true;
+      }}
+      onAddStream={() => {
+        editingStreamIdx = null;
+        streamModalOpen = true;
+      }}
+      onDiscard={() => {
+        drafts = serving.map(toHostDraft);
+        streamDrafts = servingStreams.map((s) => ({ ...s }));
+        reviewOpen = false;
+      }}
+      onSave={saveRevision}
+    />
 
     <HostDraftSection
       {tab}
       drafts={filteredDrafts}
       {streamDrafts}
       {readOnly}
-      onEditHost={(i) => {
-        const target = filteredDrafts[i];
-        if (!target) return;
-        editingHostIdx = drafts.indexOf(target);
-        hostModalOpen = true;
-      }}
-      onToggleHost={(i) => {
-        const target = filteredDrafts[i];
-        if (!target) return;
-        const realIdx = drafts.indexOf(target);
-        drafts = drafts.map((d, idx) => (idx === realIdx ? { ...d, enabled: !d.enabled } : d));
-      }}
-      onRemoveHost={(i) => {
-        const target = filteredDrafts[i];
-        if (!target) return;
-        const realIdx = drafts.indexOf(target);
-        drafts = drafts.filter((_, idx) => idx !== realIdx);
-      }}
-      onEditStream={(i) => {
-        editingStreamIdx = i;
-        streamModalOpen = true;
-      }}
-      onToggleStream={(i) => {
-        streamDrafts = streamDrafts.map((s, idx) => (idx === i ? { ...s, enabled: !s.enabled } : s));
-      }}
-      onRemoveStream={(i) => {
-        streamDrafts = streamDrafts.filter((_, idx) => idx !== i);
-      }}
+      onEditHost={(i) => mutateHost(i, (idx) => { editingHostIdx = idx; hostModalOpen = true; })}
+      onToggleHost={(i) => mutateHost(i, (idx) => { drafts = drafts.map((d, k) => (k === idx ? { ...d, enabled: !d.enabled } : d)); })}
+      onRemoveHost={(i) => mutateHost(i, (idx) => { drafts = drafts.filter((_, k) => k !== idx); })}
+      onEditStream={(i) => { editingStreamIdx = i; streamModalOpen = true; }}
+      onToggleStream={(i) => { streamDrafts = streamDrafts.map((s, k) => (k === i ? { ...s, enabled: !s.enabled } : s)); }}
+      onRemoveStream={(i) => { streamDrafts = streamDrafts.filter((_, k) => k !== i); }}
     />
   </section>
 

@@ -1,30 +1,56 @@
 import type { ThemePreference } from '../types';
 
+const STORAGE_KEY = 'gravoxy_theme';
+
+function isThemePreference(raw: string | null): raw is ThemePreference {
+  return raw === 'light' || raw === 'dark' || raw === 'system';
+}
+
 function readStoredTheme(): ThemePreference {
   try {
-    const raw = localStorage.getItem('gravoxy_theme');
-    if (raw === 'light' || raw === 'dark' || raw === 'system') {
-      return raw;
-    }
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (isThemePreference(raw)) return raw;
   } catch {
-    // Ignore storage errors in restricted contexts.
+    // Storage may be unavailable in restricted contexts.
   }
   return 'system';
 }
 
-export function applyTheme(theme: ThemePreference): void {
-  if (typeof document !== 'undefined') {
-    document.documentElement.dataset.theme = theme;
+function syncDocumentTheme(theme: ThemePreference): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta instanceof HTMLMetaElement) {
+    meta.content = theme === 'system' ? 'light dark' : theme;
   }
+}
+
+export function applyTheme(theme: ThemePreference): void {
+  syncDocumentTheme(theme);
   try {
-    localStorage.setItem('gravoxy_theme', theme);
+    if (theme === 'system') {
+      localStorage.removeItem(STORAGE_KEY);
+    } else {
+      localStorage.setItem(STORAGE_KEY, theme);
+    }
   } catch {
-    // Ignore storage errors.
+    // Ignore persistence failure when storage is blocked.
   }
 }
 
 export function createThemeState() {
-  let current = $state<ThemePreference>(readStoredTheme());
+  const initial = readStoredTheme();
+  let current = $state<ThemePreference>(initial);
+  syncDocumentTheme(initial);
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (event) => {
+      if (event.key !== STORAGE_KEY) return;
+      const next = isThemePreference(event.newValue) ? event.newValue : 'system';
+      current = next;
+      syncDocumentTheme(next);
+    });
+  }
 
   return {
     get value(): ThemePreference {

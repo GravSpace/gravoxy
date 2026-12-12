@@ -1,99 +1,103 @@
 <script lang="ts">
   import Icons from '../ui/Icons.svelte';
 
-  const capabilities = [
+  const previewRows = [
     {
-      icon: 'hosts' as const,
-      title: 'Proxy Host & Load Balance',
-      detail: 'Round-robin, IP Hash, Least Connections, dan Redirect 301/302.',
+      kind: 'added' as const,
+      symbol: '+',
+      route: 'api.internal.example',
+      detail: '10.0.4.12:8080 · TLS · ACL',
     },
     {
-      icon: 'lock' as const,
-      title: 'Access Lists & Basic Auth',
-      detail: 'Filter IP/CIDR serta verifikasi kredensial Argon2id di data plane.',
+      kind: 'added' as const,
+      symbol: '+',
+      route: 'app.internal.example',
+      detail: 'LB least_conn · 3 target',
     },
     {
-      icon: 'shield' as const,
-      title: 'TLS Otomatis & Cloudflare',
-      detail: "Let's Encrypt HTTP-01 / DNS-01 dan penerbitan Cloudflare Origin CA.",
-    },
-    {
-      icon: 'global' as const,
-      title: 'TCP/UDP Streams Terbatas',
-      detail: 'Forwarding layer-4 dengan rentang port yang dikunci operator.',
+      kind: 'changed' as const,
+      symbol: '~',
+      route: ':5432/tcp',
+      detail: '10.0.4.40:5432 · Stream L4',
     },
   ];
 </script>
 
 <aside
   aria-label="Ringkasan arsitektur Gravoxy"
-  class="hidden flex-col justify-between border-r border-chrome-border bg-chrome p-8 text-chrome-text lg:flex lg:w-[46%] xl:w-[44%] xl:p-12"
+  class="hidden flex-col justify-between border-r border-hairline bg-sidebar p-8 text-text lg:flex lg:w-[46%] xl:w-[44%] xl:p-12"
 >
   <div class="flex items-center justify-between gap-4">
     <div class="flex items-center gap-3">
       <span
         aria-hidden="true"
-        class="inline-flex size-8 items-center justify-center rounded-[7px] bg-chrome-accent text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+        class="inline-flex size-8 items-center justify-center rounded-[8px] bg-cta text-xs font-semibold text-cta-text"
       >
         G
       </span>
       <div>
-        <p class="text-base font-semibold tracking-tight text-chrome-text">Gravoxy</p>
-        <p class="text-xs text-chrome-muted">Edge Proxy Control Plane</p>
+        <p class="text-base font-semibold leading-none tracking-tight text-text">Gravoxy</p>
+        <p class="mt-1 text-xs leading-none text-text-muted">Edge Proxy Control Plane</p>
       </div>
     </div>
-    <span class="rounded-[6px] border border-chrome-border bg-chrome-surface px-2.5 py-1 font-mono text-xs text-chrome-muted">
-      Snapshot Atomik
-    </span>
+    <span class="gx-chip-mono">Zero-DB Serving</span>
   </div>
 
   <div class="my-auto space-y-6 py-8">
     <div class="space-y-3">
-      <p class="text-3xl font-semibold leading-tight tracking-tight text-chrome-text">
-        Kontrol rute proxy dan TLS dengan revisi yang dapat diaudit.
+      <p class="max-w-lg text-3xl font-medium leading-[1.16] tracking-tight text-text">
+        Kontrol rute proxy dan TLS lewat snapshot atomik yang teraudit.
       </p>
-      <p class="max-w-md text-sm leading-relaxed text-chrome-muted">
-        Setiap perubahan konfigurasi disimpan sebagai draf, diverifikasi selisihnya, lalu dipromosikan
-        secara atomik ke data plane tanpa memutus trafik berjalan.
+      <p class="max-w-md text-sm leading-relaxed text-text-muted">
+        Perubahan disimpan sebagai draf, diverifikasi selisihnya, lalu dipromosikan ke data plane
+        tanpa memutus koneksi aktif.
       </p>
     </div>
 
-    <div class="rounded-panel border border-chrome-border bg-chrome-surface p-5">
-      <div class="flex items-center justify-between gap-2.5 border-b border-chrome-border pb-4 text-xs font-medium text-chrome-muted">
-        <span class="inline-flex items-center gap-1.5 text-chrome-text">
-          <Icons name="layer" size={14} class="text-chrome-muted" />
-          <span>1. Draf</span>
+    <div class="gx-card overflow-hidden">
+      <div class="flex items-center justify-between gap-3 border-b border-hairline bg-surface-inset px-4 py-3 text-xs">
+        <span class="inline-flex items-center gap-2 font-mono font-medium text-text">
+          <span aria-hidden="true" class="size-2 rounded-full bg-status-success"></span>
+          <span>rev-0194a8f2</span>
         </span>
-        <span aria-hidden="true" class="h-px flex-1 bg-chrome-border"></span>
-        <span class="inline-flex items-center gap-1.5 text-chrome-text">
-          <Icons name="security-safe" size={14} class="text-chrome-muted" />
-          <span>2. Tinjau Diff</span>
-        </span>
-        <span aria-hidden="true" class="h-px flex-1 bg-chrome-border"></span>
-        <span class="inline-flex items-center gap-1.5 text-chrome-text">
-          <Icons name="activity" size={14} class="text-chrome-accent" />
-          <span>3. Aktif</span>
-        </span>
+        <span class="font-mono text-text-muted">Draf → Diff → Aktif</span>
       </div>
 
-      <ul class="mt-4 space-y-3.5">
-        {#each capabilities as item (item.title)}
-          <li class="flex items-start gap-3">
-            <span class="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-control border border-chrome-border bg-chrome text-chrome-muted">
-              <Icons name={item.icon} size={15} />
-            </span>
-            <div>
-              <p class="text-sm font-medium text-chrome-text">{item.title}</p>
-              <p class="text-xs leading-relaxed text-chrome-muted">{item.detail}</p>
-            </div>
-          </li>
+      <div class="space-y-2 p-4 font-mono text-xs">
+        {#each previewRows as row (row.route)}
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 rounded-[7px] px-3 py-2 {row.kind === 'added'
+              ? 'gx-diff-added'
+              : 'gx-diff-changed'}"
+          >
+            <span class="font-medium">{row.symbol} {row.route}</span>
+            <span>{row.detail}</span>
+          </div>
         {/each}
-      </ul>
+      </div>
+
+      <div class="grid grid-cols-3 divide-x divide-hairline border-t border-hairline text-xs">
+        <div class="px-4 py-3">
+          <p class="text-text-muted">Proxy & LB</p>
+          <p class="mt-1 font-medium text-text">HTTP · WS · L4</p>
+        </div>
+        <div class="px-4 py-3">
+          <p class="text-text-muted">Sertifikat</p>
+          <p class="mt-1 font-medium text-text">ACME · Origin CA</p>
+        </div>
+        <div class="px-4 py-3">
+          <p class="text-text-muted">Proteksi</p>
+          <p class="mt-1 font-medium text-text">CIDR · Basic Auth</p>
+        </div>
+      </div>
     </div>
   </div>
 
-  <div class="flex items-center justify-between gap-4 border-t border-chrome-border pt-5 text-xs text-chrome-muted">
-    <span>Argon2id · Cookie HttpOnly · Validasi Origin</span>
+  <div class="flex items-center justify-between gap-4 border-t border-hairline pt-5 text-xs text-text-muted">
+    <span class="inline-flex items-center gap-2">
+      <Icons name="security-safe" size={14} class="text-accent" />
+      <span>Argon2id · Cookie HttpOnly · Validasi Origin</span>
+    </span>
     <span class="font-mono">SEC-01..06</span>
   </div>
 </aside>

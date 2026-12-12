@@ -1,5 +1,15 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import {
+    Drawer,
+    DrawerBackdrop,
+    DrawerClose,
+    DrawerContent,
+    DrawerTitle,
+    DrawerTrigger,
+  } from '@ui-sdk/svelte/drawer';
+  import CommandPalette from './shell/CommandPalette.svelte';
+  import SidebarNav from './shell/SidebarNav.svelte';
   import type { Screen, StatusBody, ThemePreference, UserRole } from './types';
   import Icons from './ui/Icons.svelte';
   import ProfileMenu from './ui/ProfileMenu.svelte';
@@ -13,6 +23,7 @@
     theme: ThemePreference;
     onThemeChange: (next: ThemePreference) => void;
     onNavigate: (screen: Screen) => void;
+    onRefreshStatus: () => void;
     onLogout: () => void;
     children: Snippet;
   }
@@ -26,80 +37,92 @@
     theme,
     onThemeChange,
     onNavigate,
+    onRefreshStatus,
     onLogout,
     children,
   }: Props = $props();
 
-  let menuOpen = $state(false);
+  let drawerOpen = $state(false);
+  let commandOpen = $state(false);
 
-  const navItems: {
-    id: Screen;
-    label: string;
-    icon: 'dashboard' | 'hosts' | 'lock' | 'shield' | 'users' | 'audit' | 'terminal' | 'settings';
-    adminOnly?: boolean;
-  }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-    { id: 'hosts', label: 'Hosts', icon: 'hosts' },
-    { id: 'access-lists', label: 'Access Lists', icon: 'lock' },
-    { id: 'certificates', label: 'Certificates', icon: 'shield' },
-    { id: 'users', label: 'Users', icon: 'users', adminOnly: true },
-    { id: 'audit', label: 'Audit Logs', icon: 'audit' },
-    { id: 'logs', label: 'Logs', icon: 'terminal' },
-    { id: 'settings', label: 'Settings', icon: 'settings' },
-  ];
+  const screenLabels: Record<Screen, { group: string; title: string }> = {
+    dashboard: { group: 'Trafik & rute', title: 'Dashboard' },
+    hosts: { group: 'Trafik & rute', title: 'Hosts & Streams' },
+    'access-lists': { group: 'Keamanan', title: 'Access Lists' },
+    certificates: { group: 'Keamanan', title: 'Certificates' },
+    audit: { group: 'Observabilitas', title: 'Audit Logs & Revisi' },
+    logs: { group: 'Observabilitas', title: 'Logs Runtime' },
+    users: { group: 'Sistem', title: 'Users' },
+    settings: { group: 'Sistem', title: 'Settings' },
+  };
 
-  const visibleNav = $derived(navItems.filter((item) => !item.adminOnly || role === 'admin'));
+  const currentCrumb = $derived(screenLabels[screen]);
 
-  function go(id: Screen) {
-    menuOpen = false;
-    onNavigate(id);
+  function handleNavigate(next: Screen) {
+    drawerOpen = false;
+    onNavigate(next);
   }
 </script>
 
-<div class="flex min-h-dvh flex-col bg-surface text-text">
+<div class="flex min-h-dvh bg-surface text-text">
   <a
     href="#main"
-    class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-accent-text"
+    class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-control focus:bg-cta focus:px-4 focus:text-sm focus:font-medium focus:text-cta-text"
   >
     Lompat ke konten utama
   </a>
 
-  <header class="sticky top-0 z-30 border-b border-chrome-border bg-chrome text-chrome-text">
-    <div class="mx-auto flex max-w-[1440px] flex-nowrap items-center justify-between gap-3 px-4 py-2.5 md:px-6">
-      <div class="flex min-w-0 shrink-0 items-center gap-3">
-        <button
-          type="button"
-          onclick={() => go('dashboard')}
-          class="inline-flex min-h-10 items-center gap-2.5 rounded-control px-1.5 text-base font-semibold tracking-tight text-chrome-text transition-opacity hover:opacity-90"
-        >
-          <span
-            aria-hidden="true"
-            class="inline-flex size-7 items-center justify-center rounded-[7px] bg-chrome-accent text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
-          >
-            G
-          </span>
-          <span>Gravoxy</span>
-        </button>
+  <aside class="sticky top-0 hidden h-dvh w-60 shrink-0 border-r border-hairline bg-sidebar lg:block">
+    <SidebarNav {screen} {role} {status} navId="primary-nav" onNavigate={handleNavigate} />
+  </aside>
 
-        <span aria-hidden="true" class="hidden h-4 w-px bg-chrome-border md:inline-block"></span>
-        <span class="hidden text-xs font-medium text-chrome-muted md:inline">Edge Control Plane</span>
+  <div class="flex min-w-0 flex-1 flex-col">
+    <header class="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface-raised px-4 md:px-6">
+      <div class="flex min-w-0 items-center gap-2.5">
+        <div class="lg:hidden">
+          <Drawer side="left" bind:open={drawerOpen} preventEdgeSwipe>
+            <DrawerTrigger
+              aria-label="Buka navigasi"
+              class="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-control border border-hairline bg-surface-raised text-text transition-colors hover:bg-surface-inset"
+            >
+              <Icons name="menu" size={18} />
+            </DrawerTrigger>
+            <DrawerBackdrop />
+            <DrawerContent>
+              <DrawerTitle class="sr-only">Navigasi Gravoxy</DrawerTitle>
+              <div class="relative flex h-full flex-col">
+                <DrawerClose
+                  aria-label="Tutup navigasi"
+                  class="absolute right-2 top-1.5 z-10 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
+                >
+                  <Icons name="x" size={17} />
+                </DrawerClose>
+                <SidebarNav {screen} {role} {status} onNavigate={handleNavigate} />
+              </div>
+            </DrawerContent>
+          </Drawer>
+        </div>
+
+        <div class="flex min-w-0 items-center gap-2 text-sm">
+          <span class="hidden text-text-muted sm:inline">{currentCrumb.group}</span>
+          <span aria-hidden="true" class="hidden text-text-muted sm:inline">/</span>
+          <span class="truncate font-medium text-text">{currentCrumb.title}</span>
+        </div>
       </div>
 
       <div class="flex shrink-0 items-center gap-2">
-        {#if status}
-          <button
-            type="button"
-            onclick={() => go('hosts')}
-            title="Status snapshot aktif"
-            class="hidden min-h-9 items-center gap-2 whitespace-nowrap rounded-control border border-chrome-border bg-chrome-surface px-3 text-xs font-medium text-chrome-text transition-colors hover:border-chrome-muted sm:inline-flex"
-          >
-            <span
-              aria-hidden="true"
-              class="size-1.5 shrink-0 rounded-full {status.snapshot.ready ? 'bg-[#4cc38a]' : 'bg-[#eab308]'}"
-            ></span>
-            <span>{status.snapshot.ready ? 'Aktif' : 'Belum aktif'}</span>
-          </button>
-        {/if}
+        <button
+          type="button"
+          onclick={() => (commandOpen = true)}
+          aria-label="Buka palet perintah"
+          class="hidden min-h-11 cursor-pointer items-center gap-3 rounded-control border border-hairline bg-surface px-3 text-xs text-text-muted transition-colors hover:border-border hover:text-text md:inline-flex"
+        >
+          <span class="inline-flex items-center gap-2">
+            <Icons name="search" size={14} />
+            <span>Lompat cepat…</span>
+          </span>
+          <kbd class="gx-kbd">⌘K</kbd>
+        </button>
 
         <ProfileMenu
           {displayName}
@@ -109,69 +132,21 @@
           {onThemeChange}
           {onLogout}
         />
-
-        <button
-          type="button"
-          class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-control border border-chrome-border bg-chrome-surface px-3 text-sm font-medium text-chrome-text whitespace-nowrap lg:hidden"
-          aria-expanded={menuOpen}
-          aria-controls="primary-nav"
-          onclick={() => (menuOpen = !menuOpen)}
-        >
-          {menuOpen ? 'Tutup' : 'Menu'}
-        </button>
       </div>
-    </div>
+    </header>
 
-    <div class="border-t border-chrome-border">
-      <div class="mx-auto max-w-[1440px] px-4 md:px-6">
-        <nav
-          id="primary-nav"
-          aria-label="Navigasi utama"
-          class="{menuOpen ? 'block py-2.5' : 'hidden'} lg:block lg:py-1.5"
-        >
-          <ul class="flex flex-col gap-1 lg:flex-row lg:items-center lg:gap-1">
-            {#each visibleNav as item (item.id)}
-              {@const active = screen === item.id}
-              <li>
-                <button
-                  type="button"
-                  onclick={() => go(item.id)}
-                  aria-current={active ? 'page' : undefined}
-                  class="relative inline-flex min-h-9 w-full items-center gap-2 whitespace-nowrap rounded-control px-3 text-left text-sm font-medium transition-colors duration-150 lg:w-auto {active
-                    ? 'border border-chrome-border bg-chrome-surface text-chrome-text shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'border border-transparent text-chrome-muted hover:bg-chrome-surface/60 hover:text-chrome-text'}"
-                >
-                  <Icons name={item.icon} size={15} class={active ? 'text-chrome-accent' : ''} />
-                  <span>{item.label}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-
-          {#if menuOpen && status}
-            <div class="mt-2.5 border-t border-chrome-border pt-2.5 sm:hidden">
-              <button
-                type="button"
-                onclick={() => go('hosts')}
-                class="inline-flex min-h-10 w-full items-center justify-between rounded-control border border-chrome-border bg-chrome-surface px-3 text-xs font-medium text-chrome-text"
-              >
-                <span>Status snapshot</span>
-                <span class="inline-flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    class="size-1.5 rounded-full {status.snapshot.ready ? 'bg-[#4cc38a]' : 'bg-[#eab308]'}"
-                  ></span>
-                  <span>{status.snapshot.ready ? 'Aktif' : 'Belum aktif'}</span>
-                </span>
-              </button>
-            </div>
-          {/if}
-        </nav>
-      </div>
-    </div>
-  </header>
-
-  <main id="main" class="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 md:px-6 md:py-8">
-    {@render children()}
-  </main>
+    <main id="main" class="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 md:px-8 md:py-8">
+      {@render children()}
+    </main>
+  </div>
 </div>
+
+<CommandPalette
+  bind:open={commandOpen}
+  {role}
+  {theme}
+  onOpenChange={(next) => (commandOpen = next)}
+  onNavigate={handleNavigate}
+  {onThemeChange}
+  {onRefreshStatus}
+/>

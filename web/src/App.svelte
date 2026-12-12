@@ -12,6 +12,7 @@
   import SettingsScreen from './lib/settings/SettingsScreen.svelte';
   import type { Screen, SessionBody, StatusBody } from './lib/types';
   import ConnectionBanner from './lib/ui/ConnectionBanner.svelte';
+  import Toaster from './lib/ui/Toaster.svelte';
   import { createThemeState } from './lib/ui/theme.svelte';
   import UsersScreen from './lib/users/UsersScreen.svelte';
 
@@ -108,7 +109,7 @@
   {#if signedOutNotice}
     <div
       role="status"
-      class="mx-auto mt-4 max-w-md rounded-control border border-status-warning bg-surface-raised px-4 py-2 text-center text-sm text-status-warning"
+      class="mx-auto mt-4 max-w-md rounded-control border border-status-warning bg-status-warning-bg px-4 py-2.5 text-center text-sm text-status-warning"
     >
       Sesi berakhir atau dicabut. Masuk kembali untuk melanjutkan.
     </div>
@@ -135,13 +136,14 @@
     theme={themeState.value}
     onThemeChange={(next) => themeState.set(next)}
     onNavigate={navigate}
+    onRefreshStatus={refreshStatus}
     onLogout={signOut}
   >
     <div class="space-y-6">
       <ConnectionBanner {status} loadError={statusError} />
 
       {#if screen === 'dashboard'}
-        <DashboardScreen {status} role={session.role} onNavigate={navigate} />
+        <DashboardScreen {status} onNavigate={navigate} />
       {:else if screen === 'hosts'}
         <HostsScreen {status} role={session.role} onRevisionChanged={refreshStatus} />
       {:else if screen === 'access-lists'}
@@ -168,3 +170,5 @@
     </div>
   </AppShell>
 {/if}
+
+<Toaster />

@@ -49,14 +49,14 @@
     <div class="gx-dialog-body">
       <div class="flex items-start gap-3">
         <span
-          class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-surface {danger
-            ? 'text-status-danger'
-            : 'text-accent'}"
+          class="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-[8px] border border-hairline {danger
+            ? 'bg-status-danger-bg text-status-danger'
+            : 'bg-accent-soft text-accent'}"
         >
-          <Icons name={danger ? 'security-safe' : 'check'} size={18} />
+          <Icons name={danger ? 'security-safe' : 'check'} size={17} />
         </span>
         <div class="min-w-0">
-          <AlertDialogTitle class="text-base font-semibold tracking-tight text-text">
+          <AlertDialogTitle class="text-base font-medium tracking-tight text-text">
             {title}
           </AlertDialogTitle>
           <AlertDialogDescription class="mt-1 text-sm leading-relaxed text-text-muted">
@@ -79,9 +79,7 @@
         </AlertDialogClose>
         <AlertDialogClose
           value="confirm"
-          class={danger
-            ? 'inline-flex min-h-11 items-center justify-center rounded-control bg-status-danger px-4 py-2 text-sm font-medium text-chrome-text transition-opacity hover:opacity-90'
-            : 'gx-btn-primary'}
+          class={danger ? 'gx-btn-danger' : 'gx-btn-primary'}
         >
           {confirmLabel}
         </AlertDialogClose>

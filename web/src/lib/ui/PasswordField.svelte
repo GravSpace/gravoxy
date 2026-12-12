@@ -44,11 +44,11 @@
     {placeholder}
     {required}
     {enterkeyhint}
-    class="gx-input pr-11 {leadingIcon ? 'pl-10' : ''} {mono ? 'font-mono' : ''}"
+    class="gx-input pr-12 {leadingIcon ? 'pl-10' : ''} {mono ? 'font-mono' : ''}"
   />
   <PasswordInputToggle
     aria-label={toggleLabel}
-    class="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-[6px] text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
+    class="absolute right-0 top-1/2 inline-flex min-h-11 min-w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-control text-text-muted transition-colors hover:text-text"
   >
     {#snippet children(state)}
       <Icons name={state.visible ? 'eye-off' : 'eye'} size={16} />

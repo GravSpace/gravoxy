@@ -24,7 +24,7 @@
 
   let { displayName, email, role, theme, onThemeChange, onLogout }: Props = $props();
 
-  const themeOptions: {
+  const themeOptions: readonly {
     value: ThemePreference;
     label: string;
     icon: 'monitor' | 'sun' | 'moon';
@@ -57,22 +57,22 @@
 >
   <MenuTrigger
     aria-label="Menu akun {displayName}"
-    class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-control border border-chrome-border bg-chrome-surface/90 px-2.5 text-left text-sm text-chrome-text transition-colors hover:border-chrome-muted data-[open]:border-chrome-muted data-[open]:bg-chrome-surface"
+    class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-control border border-hairline bg-surface-raised px-2.5 text-left text-sm text-text transition-colors hover:border-border hover:bg-surface-inset data-[open]:border-border"
   >
     <span
       aria-hidden="true"
-      class="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-chrome-border bg-chrome text-xs font-semibold text-chrome-text"
+      class="inline-flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-hairline bg-surface-inset font-mono text-xs font-medium text-text"
     >
       {initials}
     </span>
-    <span class="hidden max-w-[9.5rem] truncate text-sm font-medium sm:inline">{displayName}</span>
-    <Icons name="chevron-down" size={14} class="gx-menu-chevron text-chrome-muted" />
+    <span class="hidden max-w-[9rem] truncate text-sm font-medium sm:inline">{displayName}</span>
+    <Icons name="chevron-down" size={14} class="gx-menu-chevron text-text-muted" />
   </MenuTrigger>
 
   <MenuContent align="end" side="bottom" sideOffset={8} collisionPadding={16}>
-    <div class="mb-1 rounded-[10px] border border-hairline bg-surface px-3 py-2.5">
+    <div class="mb-1 rounded-[8px] border border-hairline bg-surface px-3 py-2.5">
       <div class="flex items-center justify-between gap-2">
-        <span class="truncate text-sm font-semibold text-text">{displayName}</span>
+        <span class="truncate text-sm font-medium text-text">{displayName}</span>
         <span class="gx-chip-mono shrink-0">{roleLabel(role)}</span>
       </div>
       <p class="mt-0.5 truncate font-mono text-xs text-text-muted" title={email}>{email}</p>

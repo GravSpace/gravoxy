@@ -43,10 +43,15 @@
 
 {#if tab === 'streams'}
   {#if streamDrafts.length === 0}
-    <p class="p-5 text-sm text-text-muted">Draf stream kosong. Tambah stream TCP/UDP untuk mulai.</p>
+    <EmptyState
+      compact
+      icon="global"
+      title="Draf stream kosong"
+      description="Tambahkan stream TCP/UDP untuk meneruskan port layer-4 yang diizinkan kebijakan."
+    />
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div role="region" aria-label="Tabel draf stream" tabindex="0" class="overflow-x-auto">
+    <div role="region" aria-label="Tabel draf stream" tabindex="0" class="gx-table-wrap">
       <table class="w-full border-collapse text-left text-sm">
         <thead>
           <tr>
@@ -58,15 +63,15 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-hairline">
-          {#each streamDrafts as s, index (index)}
-            <tr class="transition-colors hover:bg-surface/60">
+          {#each streamDrafts as s, index (s.listen_port)}
+            <tr class="transition-colors hover:bg-surface">
               <td class="gx-td"><span class="gx-chip-mono">:{s.listen_port}</span></td>
               <td class="gx-td font-mono text-xs break-all">{s.upstream_host}:{s.upstream_port}</td>
               <td class="gx-td text-text-muted">
                 {[s.tcp ? 'TCP' : null, s.udp ? 'UDP' : null].filter(Boolean).join(' + ')}
               </td>
               <td class="gx-td">
-                <StatusBadge tone={s.enabled ? 'neutral' : 'warning'} label={s.enabled ? 'Aktif' : 'Nonaktif'} />
+                <StatusBadge tone={s.enabled ? 'success' : 'warning'} label={s.enabled ? 'Aktif' : 'Nonaktif'} />
               </td>
               <td class="gx-td text-right">
                 <div class="inline-flex flex-wrap justify-end gap-2">
@@ -92,7 +97,7 @@
   />
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div role="region" aria-label="Tabel draf perubahan host" tabindex="0" class="overflow-x-auto">
+  <div role="region" aria-label="Tabel draf perubahan host" tabindex="0" class="gx-table-wrap">
     <table class="w-full border-collapse text-left text-sm">
       <thead>
         <tr>
@@ -103,12 +108,12 @@
         </tr>
       </thead>
       <tbody class="divide-y divide-hairline">
-        {#each drafts as d, index (index)}
-          <tr class="transition-colors hover:bg-surface/60">
-            <td class="gx-td font-mono text-xs font-medium break-all">{d.hostname}</td>
-            <td class="gx-td font-mono text-xs text-text-muted break-all">{targetLabel(d)}</td>
+        {#each drafts as d, index (d.hostname)}
+          <tr class="transition-colors hover:bg-surface">
+            <td class="gx-td font-mono text-xs font-medium break-all text-text">{d.hostname}</td>
+            <td class="gx-td font-mono text-xs break-all text-text-muted">{targetLabel(d)}</td>
             <td class="gx-td">
-              <StatusBadge tone={d.enabled ? 'neutral' : 'warning'} label={d.enabled ? 'Aktif' : 'Nonaktif'} />
+              <StatusBadge tone={d.enabled ? 'success' : 'warning'} label={d.enabled ? 'Aktif' : 'Nonaktif'} />
             </td>
             <td class="gx-td text-right">
               <div class="inline-flex flex-wrap justify-end gap-2">

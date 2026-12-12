@@ -1,18 +1,19 @@
 <script lang="ts">
+  import { Input } from '@ui-sdk/svelte/input';
   import { Tabs, TabsList, TabsTab } from '@ui-sdk/svelte/tabs';
+  import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { AuditEvent, RevisionDetail, RevisionSummary, UserRole } from '../types';
-  import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
-  import ModalShell from '../ui/ModalShell.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import SelectField from '../ui/SelectField.svelte';
   import StatusBadge from '../ui/StatusBadge.svelte';
   import { formatTimestamp } from '../ui/format';
+  import RevisionsSection from './RevisionsSection.svelte';
 
   const outcomeOptions = [
-    { value: '', label: 'Semua Hasil' },
+    { value: '', label: 'Semua hasil' },
     { value: 'ok', label: 'ok' },
     { value: 'denied', label: 'denied' },
     { value: 'error', label: 'error' },
@@ -73,11 +74,13 @@
 
   async function confirmRollback() {
     if (!rollbackId) return;
+    const target = rollbackId;
     try {
-      await api.rollbackRevision(rollbackId);
+      await api.rollbackRevision(target);
       rollbackId = null;
       await load();
       onRevisionChanged();
+      toast.success('Rollback diaktifkan', { description: `Snapshot kembali ke ${target.slice(0, 10)}.` });
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gagal melakukan rollback revisi.';
       rollbackId = null;
@@ -93,7 +96,7 @@
     {#snippet actions()}
       <button type="button" onclick={load} class="gx-btn-outline">
         <Icons name="refresh" size={16} />
-        <span>Muat Ulang</span>
+        <span>Muat ulang</span>
       </button>
     {/snippet}
   </PageHeader>
@@ -102,12 +105,8 @@
 
   <Tabs value={tab} onValueChange={(v) => (tab = v as 'audit' | 'revisions')}>
     <TabsList>
-      <TabsTab value="audit">
-        Event Audit ({events.length})
-      </TabsTab>
-      <TabsTab value="revisions">
-        Riwayat Revisi ({revisions.length})
-      </TabsTab>
+      <TabsTab value="audit">Event audit ({events.length})</TabsTab>
+      <TabsTab value="revisions">Riwayat revisi ({revisions.length})</TabsTab>
     </TabsList>
   </Tabs>
 
@@ -116,7 +115,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-4">
         <div class="flex items-center gap-2">
           <Icons name="audit" size={16} class="text-text-muted" />
-          <h2 class="text-base font-semibold">Jejak Audit</h2>
+          <h2 class="text-base font-medium text-text">Jejak Audit</h2>
         </div>
         <form
           onsubmit={(e) => {
@@ -129,7 +128,7 @@
             <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted">
               <Icons name="search" size={15} />
             </span>
-            <input
+            <Input
               type="search"
               aria-label="Cari audit log"
               bind:value={search}
@@ -153,7 +152,8 @@
       {:else if events.length === 0}
         <p class="p-5 text-sm text-text-muted">Tidak ada event audit yang cocok.</p>
       {:else}
-        <div class="overflow-x-auto">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div role="region" aria-label="Tabel event audit" tabindex="0" class="gx-table-wrap">
           <table class="w-full border-collapse text-left text-sm">
             <thead>
               <tr>
@@ -166,12 +166,12 @@
             </thead>
             <tbody class="divide-y divide-hairline">
               {#each events as ev (ev.id)}
-                <tr class="transition-colors hover:bg-surface/60">
+                <tr class="transition-colors hover:bg-surface">
                   <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted" title={ev.created_at}>
                     {formatTimestamp(ev.created_at)}
                   </td>
                   <td class="gx-td font-medium text-text">{ev.actor}</td>
-                  <td class="gx-td font-mono text-xs">{ev.action}</td>
+                  <td class="gx-td font-mono text-xs text-text">{ev.action}</td>
                   <td class="gx-td">
                     <StatusBadge
                       tone={ev.outcome === 'ok' || ev.outcome === 'success'
@@ -191,87 +191,17 @@
       {/if}
     </section>
   {:else}
-    <section class="gx-card overflow-hidden">
-      <div class="flex items-center gap-2 border-b border-hairline px-5 py-4">
-        <Icons name="layer" size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold">Revisi Konfigurasi</h2>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="w-full border-collapse text-left text-sm">
-          <thead>
-            <tr>
-              <th scope="col" class="gx-th">ID Revisi</th>
-              <th scope="col" class="gx-th">Dibuat</th>
-              <th scope="col" class="gx-th">Host (Aktif)</th>
-              <th scope="col" class="gx-th">Status</th>
-              <th scope="col" class="gx-th text-right">Aksi</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-hairline">
-            {#each revisions as rev (rev.id)}
-              <tr class="transition-colors hover:bg-surface/60">
-                <td class="gx-td font-mono text-xs">{rev.id}</td>
-                <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted" title={rev.created_at}>
-                  {formatTimestamp(rev.created_at)}
-                </td>
-                <td class="gx-td tabular-nums">{rev.host_count} ({rev.enabled_count})</td>
-                <td class="gx-td">
-                  <StatusBadge
-                    tone={rev.id === servingRevision ? 'success' : rev.state === 'failed' ? 'danger' : 'neutral'}
-                    label={rev.id === servingRevision ? 'Serving' : rev.state}
-                  />
-                </td>
-                <td class="gx-td text-right">
-                  <div class="inline-flex gap-2">
-                    <button type="button" onclick={() => inspectRevision(rev.id)} class="gx-btn-outline">
-                      Detail
-                    </button>
-                    {#if !readOnly && rev.id !== servingRevision}
-                      <button type="button" onclick={() => (rollbackId = rev.id)} class="gx-btn-outline">
-                        Rollback
-                      </button>
-                    {/if}
-                  </div>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <RevisionsSection
+      {revisions}
+      {servingRevision}
+      {readOnly}
+      {detailRev}
+      {rollbackId}
+      onInspect={inspectRevision}
+      onCloseDetail={() => (detailRev = null)}
+      onRequestRollback={(id) => (rollbackId = id)}
+      onConfirmRollback={confirmRollback}
+      onCancelRollback={() => (rollbackId = null)}
+    />
   {/if}
 </section>
-
-<ModalShell
-  open={detailRev !== null}
-  icon="layer"
-  title={detailRev ? `Detail Revisi ${detailRev.id}` : 'Detail Revisi'}
-  onOpenChange={(next) => {
-    if (!next) detailRev = null;
-  }}
->
-  {#if detailRev}
-    <div class="space-y-3 text-sm">
-      <p><span class="font-medium">Aktor:</span> {detailRev.actor}</p>
-      <p><span class="font-medium">Dibuat:</span> <span class="font-mono text-xs">{detailRev.created_at}</span></p>
-      <p><span class="font-medium">Jumlah Host:</span> {detailRev.hosts.length} | <span class="font-medium">Streams:</span> {detailRev.streams.length}</p>
-      <ul class="gx-inset max-h-60 space-y-1 overflow-y-auto p-3 font-mono text-xs">
-        {#each detailRev.hosts as h (h.hostname)}
-          <li>{h.hostname} ({h.host_type}) → {h.upstream || h.redirect?.forward_domain || '404'}</li>
-        {/each}
-      </ul>
-      <div class="gx-dialog-footer">
-        <button type="button" onclick={() => (detailRev = null)} class="gx-btn-outline">Tutup</button>
-      </div>
-    </div>
-  {/if}
-</ModalShell>
-
-<ConfirmAlert
-  open={rollbackId !== null}
-  title="Aktifkan Rollback ke Revisi Ini?"
-  body={rollbackId ? `Revisi ${rollbackId} akan dijadikan konfigurasi aktif yang melayani trafik.` : ''}
-  confirmLabel="Aktifkan Rollback"
-  onConfirm={confirmRollback}
-  onCancel={() => (rollbackId = null)}
-/>

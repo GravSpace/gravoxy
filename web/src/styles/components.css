@@ -1,6 +1,6 @@
 @layer components {
   .gx-enter {
-    animation: gx-fade-rise 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: gx-fade-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 
   .gx-card {
@@ -17,16 +17,20 @@
   }
 
   .gx-input {
-    min-height: 2.5rem;
+    min-height: 2.75rem;
     width: 100%;
     border-radius: var(--radius-control);
     border: 1px solid var(--token-border);
-    background: var(--token-surface);
-    padding: 0.5rem 0.75rem;
+    background: var(--token-surface-raised);
+    padding: 0.5625rem 0.75rem;
     font-size: 0.875rem;
     color: var(--token-text);
     transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
       background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .gx-input::placeholder {
+    color: var(--token-text-muted);
   }
 
   .gx-input:hover:not(:disabled) {
@@ -34,43 +38,54 @@
   }
 
   .gx-input:focus {
-    outline: none;
     border-color: var(--token-accent);
   }
 
+  .gx-table-wrap {
+    overflow-x: auto;
+    max-inline-size: 100%;
+  }
+
   .gx-th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
     border-bottom: 1px solid var(--token-hairline);
-    padding: 0.625rem 1rem;
+    background: var(--token-surface-raised);
+    padding: 0.75rem 1.25rem;
     text-align: left;
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--token-text-muted);
+    white-space: nowrap;
   }
 
   .gx-td {
-    padding: 0.75rem 1rem;
+    padding: 0.875rem 1.25rem;
     font-size: 0.875rem;
+    vertical-align: middle;
   }
 
   .gx-btn-primary {
     display: inline-flex;
-    min-height: 2.5rem;
+    min-height: 2.75rem;
+    cursor: pointer;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     border-radius: var(--radius-control);
-    background: var(--token-accent);
+    background: var(--token-cta);
     padding: 0.5rem 1rem;
     font-size: 0.875rem;
     font-weight: 500;
-    color: var(--token-accent-text);
+    color: var(--token-cta-text);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1),
       transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .gx-btn-primary:hover:not(:disabled) {
-    opacity: 0.92;
+    opacity: 0.9;
   }
 
   .gx-btn-primary:active:not(:disabled) {
@@ -78,19 +93,21 @@
   }
 
   .gx-btn-primary:disabled {
-    opacity: 0.5;
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   .gx-btn-outline {
     display: inline-flex;
-    min-height: 2.5rem;
+    min-height: 2.75rem;
+    cursor: pointer;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
     border-radius: var(--radius-control);
     border: 1px solid var(--token-border);
     background: var(--token-surface-raised);
-    padding: 0.5rem 0.875rem;
+    padding: 0.5rem 0.9375rem;
     font-size: 0.875rem;
     font-weight: 500;
     color: var(--token-text);
@@ -108,17 +125,45 @@
   }
 
   .gx-btn-outline:disabled {
-    opacity: 0.5;
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .gx-btn-danger {
+    display: inline-flex;
+    min-height: 2.75rem;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: var(--radius-control);
+    background: var(--danger-cta);
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--danger-cta-text);
+    transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .gx-btn-danger:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+
+  .gx-btn-danger:active:not(:disabled) {
+    transform: scale(0.98);
   }
 
   .gx-btn-ghost-danger {
     display: inline-flex;
-    min-height: 2.25rem;
+    min-height: 2.75rem;
+    cursor: pointer;
     align-items: center;
     justify-content: center;
     gap: 0.375rem;
     border-radius: var(--radius-control);
-    padding: 0.375rem 0.625rem;
+    background: var(--token-surface-raised);
+    padding: 0.5rem 0.75rem;
     font-size: 0.8125rem;
     font-weight: 500;
     color: var(--token-status-danger);
@@ -126,11 +171,12 @@
   }
 
   .gx-btn-ghost-danger:hover:not(:disabled) {
-    background: rgba(229, 72, 77, 0.1);
+    background: var(--token-status-danger-bg);
   }
 
   .gx-btn-ghost-danger:disabled {
-    opacity: 0.5;
+    cursor: not-allowed;
+    opacity: 0.45;
   }
 
   .gx-chip-mono {
@@ -139,9 +185,39 @@
     border-radius: 6px;
     border: 1px solid var(--token-hairline);
     background: var(--token-surface-inset);
-    padding: 0.125rem 0.5rem;
+    padding: 0.1875rem 0.5rem;
     font-family: var(--font-mono);
     font-size: 0.75rem;
     color: var(--token-text);
+  }
+
+  .gx-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    border: 1px solid var(--token-border);
+    background: var(--token-surface-raised);
+    padding: 0.125rem 0.375rem;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.25;
+    color: var(--token-text-muted);
+  }
+
+  .gx-diff-added {
+    background: var(--token-status-success-bg);
+    color: var(--token-status-success);
+  }
+
+  .gx-diff-removed {
+    background: var(--token-status-danger-bg);
+    color: var(--token-status-danger);
+  }
+
+  .gx-diff-changed {
+    background: var(--token-status-warning-bg);
+    color: var(--token-status-warning);
   }
 }

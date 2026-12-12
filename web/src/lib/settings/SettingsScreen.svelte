@@ -2,28 +2,30 @@
   import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
   import { Input } from '@ui-sdk/svelte/input';
   import { Switch, SwitchThumb } from '@ui-sdk/svelte/switch';
+  import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { AppSettings, EnvPolicySummary, ThemePreference, UserRole } from '../types';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import SelectField from '../ui/SelectField.svelte';
+  import EnvPolicyCard from './EnvPolicyCard.svelte';
 
   const themeOptions = [
-    { value: 'system', label: 'Ikuti Sistem (System)' },
-    { value: 'light', label: 'Terang (Light + Header Gelap)' },
+    { value: 'system', label: 'Ikuti sistem' },
+    { value: 'light', label: 'Terang (Light)' },
     { value: 'dark', label: 'Gelap (Dark)' },
   ];
 
   const acmeDirOptions = [
     { value: 'production', label: 'Production' },
-    { value: 'staging', label: 'Staging (Uji Coba)' },
+    { value: 'staging', label: 'Staging (uji coba)' },
   ];
 
   const unknownHostOptions = [
     { value: 'not_found', label: '404 Not Found' },
     { value: 'unavailable', label: '503 Service Unavailable' },
-    { value: 'redirect', label: 'Redirect ke URL Default' },
+    { value: 'redirect', label: 'Redirect ke URL default' },
   ];
 
   interface Props {
@@ -39,7 +41,6 @@
   let loading = $state(true);
   let saving = $state(false);
   let error = $state<string | null>(null);
-  let notice = $state<string | null>(null);
 
   const canEdit = $derived(role === 'admin');
 
@@ -66,12 +67,11 @@
     if (!settings || !canEdit) return;
     saving = true;
     error = null;
-    notice = null;
     try {
       const res = await api.updateSettings(settings);
       settings = res.settings;
       onThemeChange(settings.default_theme);
-      notice = 'Pengaturan berhasil disimpan.';
+      toast.success('Pengaturan disimpan');
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.';
     } finally {
@@ -83,22 +83,16 @@
 <section class="gx-enter space-y-6">
   <PageHeader
     title="Settings"
-    subtitle="Preferensi ACME Let's Encrypt, perilaku host tidak dikenal, retensi log, dan tema tampilan."
+    subtitle="Preferensi ACME Let's Encrypt, perilaku host tidak dikenal, retensi log, dan tema."
   />
 
   <InlineError messages={error ? [error] : []} />
-
-  {#if notice}
-    <p role="status" class="gx-card border-status-success px-4 py-3 text-sm font-medium text-status-success">
-      {notice}
-    </p>
-  {/if}
 
   <div class="grid gap-6 lg:grid-cols-3">
     <section class="gx-card p-6 lg:col-span-2">
       <div class="flex items-center gap-2 border-b border-hairline pb-4">
         <Icons name="settings" size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold">Konfigurasi Aplikasi</h2>
+        <h2 class="text-base font-medium text-text">Konfigurasi Aplikasi</h2>
       </div>
 
       {#if loading || !settings}
@@ -107,7 +101,7 @@
         <form onsubmit={save} class="mt-5 space-y-5">
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
-              <label for="set-theme" class="block text-sm font-medium">Tema Peramban Ini</label>
+              <label for="set-theme" class="block text-sm font-medium">Tema tampilan</label>
               <div class="mt-1.5">
                 <SelectField
                   id="set-theme"
@@ -122,7 +116,7 @@
               </div>
             </div>
             <div>
-              <label for="set-acme-dir" class="block text-sm font-medium">Direktori ACME Let's Encrypt</label>
+              <label for="set-acme-dir" class="block text-sm font-medium">Direktori ACME</label>
               <div class="mt-1.5">
                 <SelectField
                   id="set-acme-dir"
@@ -136,31 +130,31 @@
 
           <div class="grid gap-4 sm:grid-cols-2">
             <Field>
-              <FieldLabel for="set-acme-email" class="block text-sm font-medium">Email Kontak ACME</FieldLabel>
+              <FieldLabel for="set-acme-email" class="block text-sm font-medium">Email kontak ACME</FieldLabel>
               <Input
                 id="set-acme-email"
                 type="email"
                 disabled={!canEdit}
                 bind:value={settings.acme_email}
-                placeholder="certs@company.com"
+                placeholder="certs@example.com"
                 class="gx-input mt-1.5 disabled:opacity-60"
               />
             </Field>
             <Field>
-              <FieldLabel for="set-renew-days" class="block text-sm font-medium">Perpanjang Otomatis (Hari Sebelum Expired)</FieldLabel>
+              <FieldLabel for="set-renew-days" class="block text-sm font-medium">Perpanjang otomatis (hari)</FieldLabel>
               <input
                 id="set-renew-days"
                 type="number"
                 disabled={!canEdit}
                 bind:value={settings.renew_days_before_expiry}
-                class="gx-input mt-1.5 disabled:opacity-60"
+                class="gx-input mt-1.5 tabular-nums disabled:opacity-60"
               />
             </Field>
           </div>
 
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
-              <label for="set-unknown" class="block text-sm font-medium">Aksi Host Tidak Dikenal</label>
+              <label for="set-unknown" class="block text-sm font-medium">Aksi host tidak dikenal</label>
               <div class="mt-1.5">
                 <SelectField
                   id="set-unknown"
@@ -171,20 +165,20 @@
               </div>
             </div>
             <Field>
-              <FieldLabel for="set-retention" class="block text-sm font-medium">Retensi Log (Hari)</FieldLabel>
+              <FieldLabel for="set-retention" class="block text-sm font-medium">Retensi log (hari)</FieldLabel>
               <input
                 id="set-retention"
                 type="number"
                 disabled={!canEdit}
                 bind:value={settings.log_retention_days}
-                class="gx-input mt-1.5 disabled:opacity-60"
+                class="gx-input mt-1.5 tabular-nums disabled:opacity-60"
               />
             </Field>
           </div>
 
           {#if settings.default_unknown_host === 'redirect'}
             <Field>
-              <FieldLabel for="set-redir-url" class="block text-sm font-medium">URL Redirect Default</FieldLabel>
+              <FieldLabel for="set-redir-url" class="block text-sm font-medium">URL redirect default</FieldLabel>
               <Input
                 id="set-redir-url"
                 disabled={!canEdit}
@@ -198,7 +192,7 @@
           <div class="gx-switch-group">
             <div class="gx-switch-row">
               <div>
-                <p class="text-sm font-medium">Auto-Renew Aktif</p>
+                <p class="text-sm font-medium text-text">Auto-renew aktif</p>
                 <p class="text-xs text-text-muted">Perbarui sertifikat ACME otomatis sebelum kedaluwarsa</p>
               </div>
               <Switch
@@ -214,7 +208,7 @@
             </div>
             <div class="gx-switch-row">
               <div>
-                <p class="text-sm font-medium">Access Log Proxy Aktif</p>
+                <p class="text-sm font-medium text-text">Access log proxy aktif</p>
                 <p class="text-xs text-text-muted">Catat permintaan trafik HTTP masuk sesuai retensi log</p>
               </div>
               <Switch
@@ -233,53 +227,18 @@
           {#if canEdit}
             <div class="flex justify-end border-t border-hairline pt-4">
               <button type="submit" disabled={saving} class="gx-btn-primary">
-                {saving ? 'Menyimpan…' : 'Simpan Pengaturan'}
+                {saving ? 'Menyimpan…' : 'Simpan pengaturan'}
               </button>
             </div>
           {:else}
-            <FieldDescription class="text-xs text-text-muted">Hanya Admin yang dapat menyimpan pengaturan sistem.</FieldDescription>
+            <FieldDescription class="text-xs text-text-muted">
+              Hanya Admin yang dapat menyimpan pengaturan sistem.
+            </FieldDescription>
           {/if}
         </form>
       {/if}
     </section>
 
-    <section class="gx-card p-6">
-      <div class="flex items-center gap-2 border-b border-hairline pb-4">
-        <Icons name="security-safe" size={16} class="text-text-muted" />
-        <h2 class="text-base font-semibold">Kebijakan Lingkungan</h2>
-      </div>
-      <p class="mt-3 text-xs leading-relaxed text-text-muted">
-        Dikonfigurasi lewat environment variable saat proses berjalan dan terkunci (read-only) dari antarmuka web.
-      </p>
-      {#if envPolicy}
-        <dl class="mt-4 divide-y divide-hairline text-sm">
-          <div class="py-3">
-            <dt class="text-xs font-medium text-text-muted">Listener Admin / Proxy</dt>
-            <dd class="mt-1.5 flex flex-wrap items-center gap-1.5 font-mono text-xs text-text">
-              <span class="gx-chip-mono">{envPolicy.admin_addr}</span>
-              <span class="gx-chip-mono">{envPolicy.proxy_addr}</span>
-            </dd>
-          </div>
-          <div class="py-3">
-            <dt class="font-mono text-xs text-text-muted">GRAVOXY_UPSTREAM_NETWORKS</dt>
-            <dd class="mt-1 font-mono text-xs leading-relaxed text-text break-all">
-              {envPolicy.upstream_networks.length > 0 ? envPolicy.upstream_networks.join(', ') : '(kosong / tertutup)'}
-            </dd>
-          </div>
-          <div class="py-3">
-            <dt class="font-mono text-xs text-text-muted">GRAVOXY_UPSTREAM_PORTS</dt>
-            <dd class="mt-1 font-mono text-xs leading-relaxed text-text">
-              {envPolicy.upstream_ports.length > 0 ? envPolicy.upstream_ports.join(', ') : '(default)'}
-            </dd>
-          </div>
-          <div class="py-3">
-            <dt class="font-mono text-xs text-text-muted">GRAVOXY_STREAM_PORTS</dt>
-            <dd class="mt-1 font-mono text-xs leading-relaxed text-text">
-              {envPolicy.stream_ports.length > 0 ? envPolicy.stream_ports.join(', ') : '(nonaktif / tidak diizinkan)'}
-            </dd>
-          </div>
-        </dl>
-      {/if}
-    </section>
+    <EnvPolicyCard {envPolicy} />
   </div>
 </section>
