@@ -6,6 +6,7 @@
 //! dynamic SNI TLS (OpenSSL), and hot-reloadable TCP/UDP streams.
 
 pub mod access_control;
+pub mod compiled_custom;
 pub mod custom_apply;
 pub mod custom_headers;
 pub mod decision;

@@ -135,6 +135,7 @@ fn runtime_policy_should_apply_and_reset_to_env_defaults() {
         workers: None,
         dns_cache_ttl_secs: 30,
         upstream_pool_size: 128,
+        work_stealing: true,
     };
     let rp = RuntimePolicy::new(&cfg, None);
     assert!(!rp.summary().policy_overridden);

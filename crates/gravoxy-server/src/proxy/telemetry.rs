@@ -1,6 +1,8 @@
 //! Thin proxy telemetry bridge and runtime unknown-host responder.
 
+use std::borrow::Cow;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Instant;
 
 use hyper::header::{HeaderValue, LOCATION, ORIGIN, REFERER, USER_AGENT};
@@ -23,12 +25,40 @@ pub struct RequestMeta {
     pub started: Instant,
     pub is_tls: bool,
     pub client_ip: IpAddr,
-    pub method: String,
-    pub host: String,
+    pub method: Cow<'static, str>,
+    pub host: Arc<str>,
     pub path_and_query: String,
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     pub origin: Option<String>,
+}
+
+fn method_cow(method: &hyper::Method) -> Cow<'static, str> {
+    match method.as_str() {
+        "GET" => Cow::Borrowed("GET"),
+        "POST" => Cow::Borrowed("POST"),
+        "PUT" => Cow::Borrowed("PUT"),
+        "DELETE" => Cow::Borrowed("DELETE"),
+        "HEAD" => Cow::Borrowed("HEAD"),
+        "OPTIONS" => Cow::Borrowed("OPTIONS"),
+        "PATCH" => Cow::Borrowed("PATCH"),
+        other => Cow::Owned(truncate_utf8(other, 16)),
+    }
+}
+
+fn normalize_host(raw: &str) -> Arc<str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Arc::from("");
+    }
+    if trimmed.bytes().all(|b| !b.is_ascii_uppercase()) {
+        if trimmed.len() <= 128 {
+            return Arc::from(trimmed);
+        }
+        return Arc::from(truncate_utf8(trimmed, 128));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    Arc::from(truncate_utf8(&lower, 128))
 }
 
 impl RequestMeta {
@@ -60,8 +90,8 @@ impl RequestMeta {
             started: Instant::now(),
             is_tls,
             client_ip,
-            method: truncate_utf8(method.as_str(), 16),
-            host: truncate_utf8(host.trim().to_ascii_lowercase().as_str(), 128),
+            method: method_cow(method),
+            host: normalize_host(host),
             path_and_query: path_and_query.to_string(),
             user_agent,
             referer,
@@ -84,7 +114,7 @@ pub struct EmitOutcome<'a> {
     pub status: u16,
     pub outcome: &'static str,
     pub actor: &'a str,
-    pub upstream: Option<String>,
+    pub upstream: Option<&'a str>,
     pub resp_bytes: usize,
     pub acl_id: Option<String>,
 }
@@ -125,15 +155,15 @@ pub fn emit(state: &ProxyState, meta: &RequestMeta, out: EmitOutcome<'_>) {
             host: if meta.host.is_empty() {
                 "(none)".to_string()
             } else {
-                meta.host.clone()
+                meta.host.to_string()
             },
-            method: meta.method.clone(),
+            method: meta.method.clone().into_owned(),
             path,
             query_redacted,
             status: out.status,
             outcome: out.outcome,
             scheme: if meta.is_tls { "https" } else { "http" },
-            upstream: out.upstream,
+            upstream: out.upstream.map(str::to_string),
             latency_ms: i64::try_from(meta.started.elapsed().as_millis()).unwrap_or(i64::MAX),
             resp_bytes: i64::try_from(out.resp_bytes).unwrap_or(i64::MAX),
             origin,

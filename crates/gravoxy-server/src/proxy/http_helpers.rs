@@ -5,13 +5,14 @@ use std::net::SocketAddr;
 
 #[cfg(test)]
 use http::header::{HeaderValue, AUTHORIZATION, HOST};
-use http::header::{CONNECTION, UPGRADE};
+use http::header::{HeaderName, CONNECTION, UPGRADE};
 use http::{HeaderMap, StatusCode, Uri};
 
 use super::error_page::{plain, ProxyBody};
 use http::Response;
 
 /// Forwarding headers stripped from untrusted client requests before re-injecting.
+#[cfg(test)]
 pub(crate) const FORWARDING_HEADERS: &[&str] = &[
     "forwarded",
     "x-forwarded-for",
@@ -21,7 +22,18 @@ pub(crate) const FORWARDING_HEADERS: &[&str] = &[
     "x-real-ip",
 ];
 
+/// Pre-parsed forwarding header names for zero-parse removal on the hot path.
+pub(crate) const FORWARDING_HEADER_NAMES: [HeaderName; 6] = [
+    HeaderName::from_static("forwarded"),
+    HeaderName::from_static("x-forwarded-for"),
+    HeaderName::from_static("x-forwarded-host"),
+    HeaderName::from_static("x-forwarded-proto"),
+    HeaderName::from_static("x-forwarded-port"),
+    HeaderName::from_static("x-real-ip"),
+];
+
 /// Hop-by-hop headers stripped before forwarding upstream.
+#[cfg(test)]
 pub(crate) const HOP_BY_HOP: &[&str] = &[
     "connection",
     "keep-alive",
@@ -31,6 +43,18 @@ pub(crate) const HOP_BY_HOP: &[&str] = &[
     "trailer",
     "transfer-encoding",
     "upgrade",
+];
+
+/// Pre-parsed hop-by-hop header names for zero-parse removal on the hot path.
+pub(crate) const HOP_BY_HOP_NAMES: [HeaderName; 8] = [
+    HeaderName::from_static("connection"),
+    HeaderName::from_static("keep-alive"),
+    HeaderName::from_static("proxy-authenticate"),
+    HeaderName::from_static("proxy-authorization"),
+    HeaderName::from_static("te"),
+    HeaderName::from_static("trailer"),
+    HeaderName::from_static("transfer-encoding"),
+    HeaderName::from_static("upgrade"),
 ];
 
 /// Extract origin-form path and query from a URI, defaulting to `"/"`.

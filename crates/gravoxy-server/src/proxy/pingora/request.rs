@@ -1,5 +1,7 @@
 //! Pingora `request_filter` and streaming `request_body_filter` enforcement.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use http::header::{HeaderValue, CONTENT_LENGTH, HOST, USER_AGENT, WWW_AUTHENTICATE};
 use http::StatusCode;
@@ -84,9 +86,10 @@ pub async fn handle_request_filter(
         &req_header.headers,
     );
     let client_ip = meta.client_ip;
-    let snapshot = state.snapshots.current();
+    let loaded = state.snapshots.current_loaded();
+    let snapshot = loaded.as_ref().map(|l| l.snapshot.as_ref());
     let decision = match_route(
-        snapshot.as_deref(),
+        snapshot,
         host_header.as_deref(),
         &path_and_query,
         is_tls,
@@ -135,7 +138,7 @@ pub async fn handle_request_filter(
             ctx.acl_id = route.access_list.as_ref().map(ToString::to_string);
 
             let mut strip_auth = false;
-            if let (Some(snap), Some(acl_id)) = (snapshot.as_ref(), route.access_list.as_ref()) {
+            if let (Some(snap), Some(acl_id)) = (snapshot, route.access_list.as_ref()) {
                 if let Some(acl) = snap.access_lists.get(acl_id.as_str()) {
                     let acl_headers = session.req_header().headers.clone();
                     match evaluate_access_async(acl, client_ip, &acl_headers).await {
@@ -165,8 +168,21 @@ pub async fn handle_request_filter(
             }
 
             let req_headers = &session.req_header().headers;
-            let has_custom = route.parsed_custom.is_some() || route.custom_config.is_some();
-            let user_agent = if has_custom {
+            let compiled_route = loaded.as_ref().and_then(|l| l.routes.get(host));
+            let (compiled_scope, loc_key) = compiled_route
+                .and_then(|m| m.custom.as_ref())
+                .map(|c| {
+                    let (s, k) = c.resolve_for_path(&path_and_query);
+                    (Some(Arc::clone(s)), k.filter(|_| s.has_preflight_rules).map(str::to_string))
+                })
+                .unwrap_or((None, None));
+            let needs_var_ctx = compiled_scope.as_ref().is_some_and(|s| s.needs_var_ctx);
+            let needs_method = compiled_scope
+                .as_ref()
+                .is_some_and(|s| s.needs_var_ctx || s.needs_method);
+            let has_raw_fallback = compiled_scope.is_none() && route.custom_config.is_some();
+
+            let user_agent = if needs_var_ctx || has_raw_fallback {
                 req_headers
                     .get(USER_AGENT)
                     .and_then(|v| v.to_str().ok())
@@ -175,7 +191,7 @@ pub async fn handle_request_filter(
             } else {
                 String::new()
             };
-            let method = if has_custom {
+            let method = if needs_method || has_raw_fallback {
                 session.req_header().method.as_str().to_string()
             } else {
                 String::new()
@@ -192,7 +208,29 @@ pub async fn handle_request_filter(
                 client_ip,
                 peer.port(),
             );
-            if has_custom {
+            if let Some(cscope) = compiled_scope {
+                if cscope.has_preflight_rules {
+                    if let Some(raw_scope) = cscope.preflight_scope.clone() {
+                        match evaluate_preflight(opts, raw_scope, loc_key, req_headers, route.block_exploits, &state.rate_limiter) {
+                            PreflightOutcome::Continue(next) => {
+                                opts = next.with_compiled_scope(cscope);
+                            }
+                            PreflightOutcome::Respond { response, outcome, log_msg } => {
+                                if let Some(msg) = log_msg {
+                                    state.logs.record("proxy", "warn", &msg);
+                                }
+                                ctx.status_override = Some(response.status().as_u16());
+                                ctx.outcome = outcome;
+                                ctx.responded_early = true;
+                                write_proxy_response(session, response).await?;
+                                return Ok(true);
+                            }
+                        }
+                    }
+                } else {
+                    opts = opts.with_compiled_scope(cscope);
+                }
+            } else if has_raw_fallback {
                 if let Some((scope, loc_key)) = resolve_scope(
                     route.parsed_custom.as_ref(),
                     route.custom_config.as_deref(),
@@ -215,7 +253,12 @@ pub async fn handle_request_filter(
             }
 
             let req_headers = &session.req_header().headers;
-            let drop_body = opts.directives.as_ref().and_then(|d| d.pass_request_body) == Some(false);
+            let drop_body = opts
+                .compiled
+                .as_ref()
+                .and_then(|c| c.pass_request_body)
+                .or_else(|| opts.directives.as_ref().and_then(|d| d.pass_request_body))
+                == Some(false);
             if !drop_body {
                 if let Some(len) = req_headers
                     .get(CONTENT_LENGTH)
@@ -237,12 +280,14 @@ pub async fn handle_request_filter(
 
             if let Some(lb) = &route.load_balance {
                 let tries = opts
-                    .directives
+                    .compiled
                     .as_ref()
-                    .and_then(|d| d.next_upstream_tries)
+                    .and_then(|c| c.next_upstream_tries)
+                    .or_else(|| opts.directives.as_ref().and_then(|d| d.next_upstream_tries))
                     .map(usize::from)
                     .unwrap_or(usize::MAX);
                 ctx.is_lb = true;
+                ctx.single_authority = None;
                 ctx.single_target = None;
                 ctx.lb_targets = state.lb.ordered_targets(lb, client_ip);
                 ctx.lb_max_tries = tries;
@@ -250,6 +295,7 @@ pub async fn handle_request_filter(
             } else {
                 ctx.is_lb = false;
                 ctx.lb_targets.clear();
+                ctx.single_authority = compiled_route.map(|m| Arc::clone(&m.upstream_authority));
                 ctx.single_target = Some(gravoxy_core::Upstream {
                     scheme: route.scheme,
                     host: route.upstream_host.clone(),
@@ -271,7 +317,13 @@ pub fn handle_request_body_filter(body: &mut Option<Bytes>, ctx: &mut ProxyCtx) 
     let Some(opts) = &ctx.opts else {
         return Ok(());
     };
-    if opts.directives.as_ref().and_then(|d| d.pass_request_body) == Some(false) {
+    let drop_body = opts
+        .compiled
+        .as_ref()
+        .and_then(|c| c.pass_request_body)
+        .or_else(|| opts.directives.as_ref().and_then(|d| d.pass_request_body))
+        == Some(false);
+    if drop_body {
         *body = None;
         return Ok(());
     }

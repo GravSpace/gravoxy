@@ -9,6 +9,7 @@ pub mod upstream;
 mod tests;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -34,7 +35,8 @@ pub struct ProxyCtx {
     pub actor: Option<String>,
     pub acl_id: Option<String>,
     pub outcome: &'static str,
-    pub upstream_authority: Option<String>,
+    pub upstream_authority: Option<Arc<str>>,
+    pub single_authority: Option<Arc<str>>,
     pub single_target: Option<Upstream>,
     pub is_lb: bool,
     pub lb_targets: Vec<Upstream>,
@@ -62,6 +64,7 @@ impl Default for ProxyCtx {
             acl_id: None,
             outcome: "proxied",
             upstream_authority: None,
+            single_authority: None,
             single_target: None,
             is_lb: false,
             lb_targets: Vec::new(),

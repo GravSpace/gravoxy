@@ -69,6 +69,8 @@ pub struct Config {
     pub dns_cache_ttl_secs: u64,
     /// Pingora upstream keep-alive connection pool size (`GRAVOXY_UPSTREAM_POOL_SIZE`).
     pub upstream_pool_size: usize,
+    /// Pingora multi-thread work-stealing runtime toggle (`GRAVOXY_WORK_STEALING`).
+    pub work_stealing: bool,
 }
 
 impl Config {
@@ -166,6 +168,10 @@ impl Config {
             .and_then(|s| s.trim().parse::<usize>().ok())
             .filter(|&n| n > 0)
             .unwrap_or(128);
+        let work_stealing = match std::env::var("GRAVOXY_WORK_STEALING") {
+            Ok(raw) => !matches!(raw.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"),
+            Err(_) => true,
+        };
 
         let config = Self {
             data_dir,
@@ -185,6 +191,7 @@ impl Config {
             workers,
             dns_cache_ttl_secs,
             upstream_pool_size,
+            work_stealing,
         };
         config.check_listeners()?;
         Ok(config)
@@ -363,6 +370,7 @@ mod tests {
             workers: None,
             dns_cache_ttl_secs: 30,
             upstream_pool_size: 128,
+            work_stealing: true,
         };
         assert_eq!(
             cfg.snapshot_dir(),
@@ -392,6 +400,7 @@ mod tests {
             workers: None,
             dns_cache_ttl_secs: 30,
             upstream_pool_size: 128,
+            work_stealing: true,
         };
         assert!(base.check_listeners().is_err());
 

@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 use gravoxy_core::custom_config::DirectiveScope;
 use hyper::header::{HeaderName, HeaderValue, CONTENT_TYPE};
-use hyper::{HeaderMap, Method, StatusCode};
+use hyper::{HeaderMap, StatusCode};
 
 pub(crate) const PRESERVED_WHEN_HEADERS_OFF: &[&str] = &[
     "host",
@@ -55,15 +55,6 @@ pub fn apply_request_headers(
         let expanded = expand_vars(raw_val, ctx);
         if let Ok(hdr_val) = HeaderValue::from_str(&expanded) {
             headers.insert(hdr_name, hdr_val);
-        }
-    }
-}
-
-/// Override the outgoing upstream HTTP method when `proxy_method` is configured.
-pub fn apply_proxy_method(method: &mut Method, scope: &DirectiveScope) {
-    if let Some(raw) = &scope.proxy_method {
-        if let Ok(parsed) = Method::from_bytes(raw.as_bytes()) {
-            *method = parsed;
         }
     }
 }

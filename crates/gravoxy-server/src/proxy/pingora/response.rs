@@ -27,34 +27,27 @@ pub fn filter_response(upstream_response: &mut ResponseHeader, ctx: &ProxyCtx) {
             HeaderValue::from_static("max-age=31536000; includeSubDomains"),
         );
     }
-    let Some(scope) = &opts.directives else {
+    let Some(cscope) = &opts.compiled else {
         return;
     };
     let status = upstream_response.status;
-    if scope.server_tokens == Some(false) {
+    if cscope.server_tokens == Some(false) {
         upstream_response.remove_header(&SERVER_HDR);
         upstream_response.remove_header(&X_POWERED_BY_HDR);
     }
-    for name in &scope.remove_headers {
-        upstream_response.remove_header(name.as_str());
+    for name in &cscope.remove_headers {
+        upstream_response.remove_header(name);
     }
     let is_error = status.is_client_error() || status.is_server_error();
-    for (name, raw_val) in &scope.response_headers_add {
-        if is_error && !scope.response_headers_always.iter().any(|h| h == name) {
+    for hdr in &cscope.response_headers_add {
+        if is_error && !hdr.always {
             continue;
         }
-        if let (Ok(hdr_name), Ok(hdr_val)) = (
-            HeaderName::from_bytes(name.as_bytes()),
-            HeaderValue::from_str(raw_val),
-        ) {
-            let _ = upstream_response.insert_header(hdr_name, hdr_val);
-        }
+        let _ = upstream_response.insert_header(hdr.name.clone(), hdr.value.clone());
     }
-    if let Some(mime) = &scope.default_type {
+    if let Some(mime) = &cscope.default_type {
         if !upstream_response.headers.contains_key(CONTENT_TYPE) {
-            if let Ok(val) = HeaderValue::from_str(mime) {
-                let _ = upstream_response.insert_header(CONTENT_TYPE, val);
-            }
+            let _ = upstream_response.insert_header(CONTENT_TYPE, mime.clone());
         }
     }
 }

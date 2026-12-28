@@ -12,6 +12,7 @@ use pingora::proxy::http_proxy_service;
 use pingora::server::configuration::{Opt, ServerConf};
 use pingora::server::{Server, ShutdownWatch};
 use pingora::services::background::{background_service, BackgroundService};
+use pingora::tls::ssl::SslSessionCacheMode;
 
 use crate::acme;
 use crate::auth;
@@ -156,7 +157,8 @@ pub fn run(
     let workers = resolve_worker_count(config.workers);
     let conf = ServerConf {
         threads: workers,
-        work_stealing: true,
+        listener_tasks_per_fd: workers,
+        work_stealing: config.work_stealing,
         upstream_keepalive_pool_size: config.upstream_pool_size,
         grace_period_seconds: Some(15),
         graceful_shutdown_timeout_seconds: Some(10),
@@ -165,6 +167,8 @@ pub fn run(
     };
     tracing::info!(
         workers,
+        listener_tasks_per_fd = workers,
+        work_stealing = config.work_stealing,
         pool_size = config.upstream_pool_size,
         dns_ttl_secs = config.dns_cache_ttl_secs,
         proxy_http = %config.proxy_addr,
@@ -176,12 +180,21 @@ pub fn run(
     server.bootstrap();
 
     let mut proxy_svc = http_proxy_service(&server.configuration, GravoxyProxy { state: proxy_state });
-    let tcp_opts = TcpSocketOptions::default();
+    let mut tcp_opts = TcpSocketOptions::default();
+    #[cfg(unix)]
+    {
+        tcp_opts.so_reuseport = Some(true);
+    }
     proxy_svc.add_tcp_with_settings(&config.proxy_addr.to_string(), tcp_opts.clone());
 
     if let Some(tls_addr) = config.proxy_tls_addr {
         let mut tls_settings = TlsSettings::with_callbacks(Box::new((*sni).clone()))
             .context("configure Pingora OpenSSL dynamic SNI listener")?;
+        tls_settings.set_session_cache_mode(SslSessionCacheMode::SERVER);
+        tls_settings.set_session_cache_size(16_384);
+        tls_settings
+            .set_session_id_context(b"gravoxy-tls")
+            .context("set OpenSSL session id context")?;
         tls_settings.enable_h2();
         proxy_svc.add_tls_with_settings(&tls_addr.to_string(), Some(tcp_opts), tls_settings);
     }

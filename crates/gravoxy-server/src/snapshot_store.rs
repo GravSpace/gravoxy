@@ -17,6 +17,7 @@
 //! memory. Startup reconciles by loading the file, so the file is the source of
 //! truth and memory is always rebuilt from it.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,12 +27,30 @@ use arc_swap::ArcSwapOption;
 use gravoxy_core::Snapshot;
 use tokio::sync::Mutex;
 
+use crate::proxy::compiled_custom::{compile_snapshot_routes, CompiledRouteMeta};
+
+/// Active routing snapshot paired with pre-compiled hot-path metadata.
+pub struct LoadedSnapshot {
+    pub snapshot: Arc<Snapshot>,
+    pub routes: HashMap<String, CompiledRouteMeta>,
+}
+
+impl LoadedSnapshot {
+    fn from_snapshot(snapshot: Snapshot) -> Self {
+        let routes = compile_snapshot_routes(&snapshot);
+        Self {
+            snapshot: Arc::new(snapshot),
+            routes,
+        }
+    }
+}
+
 /// Guard the snapshot directory while a publication is in flight, so two
 /// activations cannot interleave their temporary files.
 pub struct SnapshotStore {
     dir: PathBuf,
     active_path: PathBuf,
-    current: ArcSwapOption<Snapshot>,
+    current: ArcSwapOption<LoadedSnapshot>,
     publish_lock: Mutex<()>,
 }
 
@@ -56,7 +75,7 @@ impl SnapshotStore {
             Self {
                 dir: dir.to_path_buf(),
                 active_path,
-                current: ArcSwapOption::new(initial.map(Arc::new)),
+                current: ArcSwapOption::new(initial.map(|s| Arc::new(LoadedSnapshot::from_snapshot(s)))),
                 publish_lock: Mutex::new(()),
             },
             warning,
@@ -65,6 +84,11 @@ impl SnapshotStore {
 
     /// Snapshot currently serving requests, if any.
     pub fn current(&self) -> Option<Arc<Snapshot>> {
+        self.current.load_full().map(|loaded| Arc::clone(&loaded.snapshot))
+    }
+
+    /// Snapshot and pre-compiled route metadata in a single atomic load.
+    pub fn current_loaded(&self) -> Option<Arc<LoadedSnapshot>> {
         self.current.load_full()
     }
 
@@ -121,7 +145,7 @@ impl SnapshotStore {
         .context("snapshot task")??;
 
         // No I/O past this point: the pointer swap is the acknowledgement point.
-        self.current.store(Some(Arc::new(snapshot.clone())));
+        self.current.store(Some(Arc::new(LoadedSnapshot::from_snapshot(snapshot.clone()))));
         Ok(snapshot)
     }
 
@@ -151,7 +175,7 @@ impl SnapshotStore {
         std::fs::rename(&tmp, &self.active_path).context("promote snapshot")?;
         sync_dir(&self.dir)?;
         self.current
-            .store(Some(Arc::new(candidate.clone())));
+            .store(Some(Arc::new(LoadedSnapshot::from_snapshot(candidate.clone()))));
         Ok(candidate.clone())
     }
 }

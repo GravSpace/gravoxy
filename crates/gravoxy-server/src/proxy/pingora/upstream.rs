@@ -1,6 +1,7 @@
 //! Upstream peer selection (DNS cache + SSRF IP pinning + LB failover) and request header filtering.
 
 use std::io::Write;
+use std::sync::Arc;
 
 use gravoxy_core::Scheme;
 use http::header::{HeaderName, AUTHORIZATION, CONTENT_LENGTH, HOST};
@@ -12,10 +13,11 @@ const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 
+use crate::proxy::compiled_custom::CompiledReqHeader;
 use crate::proxy::custom_headers::{
-    apply_proxy_method, expand_vars, RequestVarContext, PRESERVED_WHEN_HEADERS_OFF,
+    expand_vars, RequestVarContext, PRESERVED_WHEN_HEADERS_OFF,
 };
-use crate::proxy::http_helpers::{FORWARDING_HEADERS, HOP_BY_HOP};
+use crate::proxy::http_helpers::{FORWARDING_HEADER_NAMES, HOP_BY_HOP_NAMES};
 use crate::proxy::ProxyState;
 
 use super::{http_status_error, ProxyCtx};
@@ -47,8 +49,15 @@ pub async fn select_upstream_peer(
             };
             single
         };
-        let authority = target.authority();
-        ctx.upstream_authority = Some(authority.clone());
+        let authority: Arc<str> = if ctx.is_lb {
+            Arc::from(target.authority())
+        } else {
+            ctx.single_authority
+                .as_ref()
+                .map(Arc::clone)
+                .unwrap_or_else(|| Arc::from(target.authority()))
+        };
+        ctx.upstream_authority = Some(Arc::clone(&authority));
 
         match state
             .dns_cache
@@ -115,14 +124,14 @@ pub fn filter_upstream_request(upstream_request: &mut RequestHeader, ctx: &Proxy
     if let Ok(val) = HeaderValue::from_str(authority) {
         let _ = upstream_request.insert_header(HOST, val);
     }
-    for name in FORWARDING_HEADERS {
-        upstream_request.remove_header(*name);
+    for name in &FORWARDING_HEADER_NAMES {
+        upstream_request.remove_header(name);
     }
-    for name in HOP_BY_HOP {
-        if ctx.is_ws && (*name == "connection" || *name == "upgrade") {
+    for name in &HOP_BY_HOP_NAMES {
+        if ctx.is_ws && (name.as_str() == "connection" || name.as_str() == "upgrade") {
             continue;
         }
-        upstream_request.remove_header(*name);
+        upstream_request.remove_header(name);
     }
     if opts.strip_auth {
         upstream_request.remove_header(&AUTHORIZATION);
@@ -146,26 +155,14 @@ pub fn filter_upstream_request(upstream_request: &mut RequestHeader, ctx: &Proxy
         }
     }
 
-    if let Some(scope) = &opts.directives {
-        strip_req_body_len = scope.pass_request_body == Some(false);
-        if scope.proxy_method.is_some() {
-            let mut method = upstream_request.method.clone();
-            apply_proxy_method(&mut method, scope);
-            if method != upstream_request.method {
-                upstream_request.set_method(method);
+    if let Some(cscope) = &opts.compiled {
+        strip_req_body_len = cscope.pass_request_body == Some(false);
+        if let Some(method) = &cscope.proxy_method {
+            if *method != upstream_request.method {
+                upstream_request.set_method(method.clone());
             }
         }
-        let var_ctx = RequestVarContext {
-            client_ip: opts.client_ip,
-            client_port: opts.client_port,
-            is_tls: ctx.is_tls,
-            host_header: &opts.host_header,
-            server_name: &opts.server_name,
-            original_uri: &opts.original_uri,
-            method: &opts.request_method,
-            user_agent: &opts.user_agent,
-        };
-        if scope.pass_request_headers == Some(false) {
+        if cscope.pass_request_headers == Some(false) {
             let drop_names: Vec<HeaderName> = upstream_request
                 .headers
                 .keys()
@@ -176,19 +173,32 @@ pub fn filter_upstream_request(upstream_request: &mut RequestHeader, ctx: &Proxy
                 upstream_request.remove_header(&name);
             }
         }
-        for (name, raw_val) in &scope.request_headers_set {
-            let Ok(hdr_name) = HeaderName::from_bytes(name.as_bytes()) else { continue };
-            if raw_val.is_empty() {
-                upstream_request.remove_header(&hdr_name);
-                continue;
-            }
-            if raw_val.contains('$') {
-                let expanded = expand_vars(raw_val, &var_ctx);
-                if let Ok(hdr_val) = HeaderValue::from_str(&expanded) {
-                    let _ = upstream_request.insert_header(hdr_name, hdr_val);
+        let var_ctx = cscope.needs_var_ctx.then(|| RequestVarContext {
+            client_ip: opts.client_ip,
+            client_port: opts.client_port,
+            is_tls: ctx.is_tls,
+            host_header: &opts.host_header,
+            server_name: &opts.server_name,
+            original_uri: &opts.original_uri,
+            method: &opts.request_method,
+            user_agent: &opts.user_agent,
+        });
+        for item in &cscope.request_headers_set {
+            match item {
+                CompiledReqHeader::Remove(name) => {
+                    upstream_request.remove_header(name);
                 }
-            } else if let Ok(hdr_val) = HeaderValue::from_str(raw_val) {
-                let _ = upstream_request.insert_header(hdr_name, hdr_val);
+                CompiledReqHeader::Static(name, val) => {
+                    let _ = upstream_request.insert_header(name.clone(), val.clone());
+                }
+                CompiledReqHeader::Template(name, raw_val) => {
+                    if let Some(ref vctx) = var_ctx {
+                        let expanded = expand_vars(raw_val, vctx);
+                        if let Ok(hdr_val) = HeaderValue::from_str(&expanded) {
+                            let _ = upstream_request.insert_header(name.clone(), hdr_val);
+                        }
+                    }
+                }
             }
         }
     }

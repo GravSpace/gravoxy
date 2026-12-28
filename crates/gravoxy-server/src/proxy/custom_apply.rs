@@ -1,6 +1,7 @@
 //! Runtime application and preflight checks for validated custom directives.
 
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gravoxy_core::access_list::evaluate_ip;
@@ -10,6 +11,7 @@ use gravoxy_core::custom_config::{
 use hyper::header::{HeaderValue, ALLOW, CONTENT_TYPE, LOCATION};
 use hyper::{HeaderMap, Response, StatusCode, Uri};
 
+use super::compiled_custom::CompiledScope;
 use super::custom_headers::apply_response_headers;
 use super::decision;
 use super::error_page::{full_body, render_error, ProxyBody};
@@ -28,6 +30,7 @@ pub struct ForwardOptions {
     pub read_timeout: Duration,
     pub max_request_bytes: usize,
     pub max_response_bytes: Option<usize>,
+    pub compiled: Option<Arc<CompiledScope>>,
     pub directives: Option<DirectiveScope>,
     pub rewritten_path: Option<String>,
     pub host_header: String,
@@ -63,6 +66,7 @@ impl ForwardOptions {
             read_timeout: Duration::from_secs(30),
             max_request_bytes: 16 * 1024 * 1024,
             max_response_bytes: None,
+            compiled: None,
             directives: None,
             rewritten_path: None,
             host_header,
@@ -97,6 +101,30 @@ impl ForwardOptions {
         }
         self.directives = Some(scope);
         self.rewritten_path = rewritten_path;
+        self
+    }
+
+    pub fn with_compiled_scope(mut self, scope: Arc<CompiledScope>) -> Self {
+        if let Some(d) = scope.connect_timeout {
+            self.connect_timeout = d;
+        }
+        if let Some(d) = scope.send_timeout {
+            self.send_timeout = d;
+        }
+        if let Some(d) = scope.read_timeout {
+            self.read_timeout = d;
+            self.client_body_timeout = d;
+        }
+        if let Some(d) = scope.client_body_timeout {
+            self.client_body_timeout = d;
+        }
+        if let Some(max) = scope.max_body_bytes {
+            self.max_request_bytes = max;
+        }
+        if let Some(max) = scope.max_response_bytes {
+            self.max_response_bytes = Some(max);
+        }
+        self.compiled = Some(scope);
         self
     }
 }

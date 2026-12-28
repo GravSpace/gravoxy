@@ -138,6 +138,7 @@ fn harness() -> &'static TestHarness {
             workers: Some(2),
             dns_cache_ttl_secs: 30,
             upstream_pool_size: 16,
+            work_stealing: true,
         };
 
         let (store, _) = SnapshotStore::open(dir.path()).unwrap();

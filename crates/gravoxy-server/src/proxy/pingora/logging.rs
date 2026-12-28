@@ -41,7 +41,7 @@ pub fn record_access(
             status,
             outcome: ctx.outcome,
             actor: ctx.actor.as_deref().unwrap_or("anonymous"),
-            upstream: ctx.upstream_authority.clone(),
+            upstream: ctx.upstream_authority.as_deref(),
             resp_bytes: ctx.resp_bytes,
             acl_id: ctx.acl_id.clone(),
         },
