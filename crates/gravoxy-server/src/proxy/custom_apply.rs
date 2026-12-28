@@ -33,8 +33,8 @@ pub struct ForwardOptions {
     pub compiled: Option<Arc<CompiledScope>>,
     pub directives: Option<DirectiveScope>,
     pub rewritten_path: Option<String>,
-    pub host_header: String,
-    pub server_name: String,
+    pub host_header: Arc<str>,
+    pub server_name: Arc<str>,
     pub original_uri: String,
     pub request_method: String,
     pub user_agent: String,
@@ -48,8 +48,8 @@ impl ForwardOptions {
         strip_auth: bool,
         websockets: bool,
         hsts: bool,
-        host_header: String,
-        server_name: String,
+        host_header: Arc<str>,
+        server_name: Arc<str>,
         original_uri: String,
         request_method: String,
         user_agent: String,
@@ -171,7 +171,7 @@ pub fn evaluate_preflight(
     if let Some(rule) = scope.rate_limit {
         let bucket_key = match &loc_key {
             Some(prefix) => format!("{host}::{prefix}"),
-            None => host.clone(),
+            None => host.to_string(),
         };
         if !rate_limiter.allow(&bucket_key, client_ip, rule) {
             let mut resp = render_error(StatusCode::TOO_MANY_REQUESTS, accept_headers, "Too many requests.");
@@ -329,8 +329,8 @@ mod tests {
         let make_opts = |method: &str, uri: &str| {
             ForwardOptions::defaults(
                 false, false, false,
-                "app.example.com".to_string(),
-                "app.example.com".to_string(),
+                Arc::from("app.example.com"),
+                Arc::from("app.example.com"),
                 uri.to_string(),
                 method.to_string(),
                 "Test/1.0".to_string(),

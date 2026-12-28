@@ -57,11 +57,15 @@ pub(crate) const HOP_BY_HOP_NAMES: [HeaderName; 8] = [
     HeaderName::from_static("upgrade"),
 ];
 
+/// Borrow origin-form path and query from a URI without allocating, defaulting to `"/"`.
+pub(crate) fn origin_form_str(uri: &Uri) -> &str {
+    uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/")
+}
+
 /// Extract origin-form path and query from a URI, defaulting to `"/"`.
+#[cfg(test)]
 pub(crate) fn origin_form(uri: &Uri) -> String {
-    uri.path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| "/".to_string())
+    origin_form_str(uri).to_string()
 }
 
 /// Set the outgoing `Host` header to the upstream authority.

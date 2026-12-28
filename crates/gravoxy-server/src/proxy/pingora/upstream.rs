@@ -31,7 +31,6 @@ pub async fn select_upstream_peer(
         .opts
         .as_ref()
         .ok_or_else(|| http_status_error(502, "missing forward options"))?;
-    let policy = state.runtime_policy.upstream_policy();
     let policy_gen = state.runtime_policy.generation();
     let total_targets = if ctx.is_lb {
         ctx.lb_targets.len()
@@ -44,7 +43,7 @@ pub async fn select_upstream_peer(
         let target = if ctx.is_lb {
             &ctx.lb_targets[ctx.lb_idx]
         } else {
-            let Some(single) = ctx.single_target.as_ref() else {
+            let Some(single) = ctx.single_target.as_deref() else {
                 break;
             };
             single
@@ -59,37 +58,54 @@ pub async fn select_upstream_peer(
         };
         ctx.upstream_authority = Some(Arc::clone(&authority));
 
-        match state
+        let cached_addr = state
             .dns_cache
-            .resolve_and_check(&policy, policy_gen, &target.host, target.port)
-            .await
-        {
-            Ok(addrs) => {
-                if let Some(&addr) = addrs.first() {
-                    let is_https = target.scheme == Scheme::Https;
-                    let sni = if is_https {
-                        target.host.trim_matches(['[', ']']).to_string()
-                    } else {
-                        String::new()
-                    };
-                    let mut peer = HttpPeer::new(addr, is_https, sni);
-                    peer.options.connection_timeout = Some(opts.connect_timeout);
-                    peer.options.read_timeout = Some(opts.read_timeout);
-                    peer.options.write_timeout = Some(opts.send_timeout);
-                    peer.options.idle_timeout = Some(std::time::Duration::from_secs(60));
-                    peer.options.verify_cert = is_https;
-                    peer.options.verify_hostname = is_https;
-                    if ctx.is_lb {
-                        ctx.lb_guard = Some(state.lb.enter_target(&authority));
-                    }
-                    return Ok(Box::new(peer));
+            .get_first_cached(&target.host, target.port, policy_gen);
+        let resolved_addr = match cached_addr {
+            Some(addr) => Ok(addr),
+            None => {
+                let policy = state.runtime_policy.upstream_policy();
+                state
+                    .dns_cache
+                    .resolve_and_check(&policy, policy_gen, &target.host, target.port)
+                    .await
+                    .and_then(|addrs| {
+                        addrs
+                            .first()
+                            .copied()
+                            .ok_or_else(|| anyhow::anyhow!("upstream has no address"))
+                    })
+            }
+        };
+
+        match resolved_addr {
+            Ok(addr) => {
+                let is_https = target.scheme == Scheme::Https;
+                let sni = if is_https {
+                    ctx.upstream_sni
+                        .as_deref()
+                        .unwrap_or_else(|| target.host.trim_matches(['[', ']']))
+                        .to_string()
+                } else {
+                    String::new()
+                };
+                let mut peer = HttpPeer::new(addr, is_https, sni);
+                peer.options.connection_timeout = Some(opts.connect_timeout);
+                peer.options.read_timeout = Some(opts.read_timeout);
+                peer.options.write_timeout = Some(opts.send_timeout);
+                peer.options.idle_timeout = Some(std::time::Duration::from_secs(60));
+                peer.options.verify_cert = is_https;
+                peer.options.verify_hostname = is_https;
+                if ctx.is_lb {
+                    ctx.lb_guard = Some(state.lb.enter_target(&authority));
                 }
+                return Ok(Box::new(peer));
             }
             Err(err) => {
                 state.logs.record(
                     "proxy",
                     "warn",
-                    &format!("{} -> {authority} resolve/policy failed: {err}", ctx.host),
+                    &format!("{} -> {authority} resolve/policy failed: {err}", ctx.host_str()),
                 );
             }
         }
@@ -121,7 +137,9 @@ pub fn filter_upstream_request(upstream_request: &mut RequestHeader, ctx: &Proxy
     }
 
     let mut strip_req_body_len = false;
-    if let Ok(val) = HeaderValue::from_str(authority) {
+    if let Some(val) = &ctx.upstream_host_header {
+        let _ = upstream_request.insert_header(HOST, val.clone());
+    } else if let Ok(val) = HeaderValue::from_str(authority) {
         let _ = upstream_request.insert_header(HOST, val);
     }
     for name in &FORWARDING_HEADER_NAMES {
@@ -148,10 +166,14 @@ pub fn filter_upstream_request(upstream_request: &mut RequestHeader, ctx: &Proxy
         X_FORWARDED_PROTO,
         HeaderValue::from_static(if ctx.is_tls { "https" } else { "http" }),
     );
-    let client_host = opts.host_header.trim();
-    if !client_host.is_empty() {
-        if let Ok(val) = HeaderValue::from_str(client_host) {
-            let _ = upstream_request.insert_header(X_FORWARDED_HOST, val);
+    if let Some(val) = &ctx.forwarded_host_header {
+        let _ = upstream_request.insert_header(X_FORWARDED_HOST, val.clone());
+    } else {
+        let client_host = opts.host_header.trim();
+        if !client_host.is_empty() {
+            if let Ok(val) = HeaderValue::from_str(client_host) {
+                let _ = upstream_request.insert_header(X_FORWARDED_HOST, val);
+            }
         }
     }
 
@@ -221,7 +243,7 @@ pub fn handle_fail_to_connect(
         state.logs.record(
             "proxy",
             "warn",
-            &format!("{} -> {authority} connect failed: {e}", ctx.host),
+            &format!("{} -> {authority} connect failed: {e}", ctx.host_str()),
         );
     }
 

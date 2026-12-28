@@ -28,7 +28,6 @@ use std::sync::Arc;
 use http::{Response, StatusCode};
 
 use crate::acme::ChallengeRegistry;
-use crate::analytics::geo::GeoResolver;
 use crate::analytics::AnalyticsSink;
 use crate::runtime_policy::RuntimePolicy;
 use crate::runtime_settings::RuntimeSettings;
@@ -52,7 +51,6 @@ pub struct ProxyState {
     pub analytics: AnalyticsSink,
     pub runtime_settings: Arc<RuntimeSettings>,
     pub runtime_policy: Arc<RuntimePolicy>,
-    pub geo: Arc<GeoResolver>,
 }
 
 pub(crate) fn match_acme_challenge(

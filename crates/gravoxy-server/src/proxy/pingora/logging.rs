@@ -1,5 +1,7 @@
 //! Non-blocking Pingora `logging` hook feeding Gravoxy's `AnalyticsSink` and `LogSink`.
 
+use std::sync::Arc;
+
 use pingora::prelude::Error;
 use pingora::proxy::Session;
 
@@ -30,7 +32,7 @@ pub fn record_access(
             let level = if status >= 502 { "warn" } else { "info" };
             state
                 .logs
-                .record("proxy", level, &format!("{} -> {authority} {status}", ctx.host));
+                .record("proxy", level, &format!("{} -> {authority} {status}", ctx.host_str()));
         }
     }
 
@@ -41,7 +43,7 @@ pub fn record_access(
             status,
             outcome: ctx.outcome,
             actor: ctx.actor.as_deref().unwrap_or("anonymous"),
-            upstream: ctx.upstream_authority.as_deref(),
+            upstream: ctx.upstream_authority.as_ref().map(Arc::clone),
             resp_bytes: ctx.resp_bytes,
             acl_id: ctx.acl_id.clone(),
         },

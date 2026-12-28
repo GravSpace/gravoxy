@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use gravoxy_core::custom_config::{parse_custom_config, CustomDirectives, DirectiveScope};
 use gravoxy_core::snapshot::{Route, Snapshot};
+use gravoxy_core::{Scheme, Upstream};
 use http::header::{HeaderName, HeaderValue};
 use http::Method;
 
@@ -90,7 +91,11 @@ impl CompiledCustomDirectives {
 /// Pre-compiled hot-path metadata cached per route hostname inside `SnapshotStore`.
 #[derive(Debug)]
 pub struct CompiledRouteMeta {
+    pub host: Arc<str>,
     pub upstream_authority: Arc<str>,
+    pub upstream_host_header: Option<HeaderValue>,
+    pub upstream_target: Arc<Upstream>,
+    pub upstream_sni: Option<Arc<str>>,
     pub custom: Option<CompiledCustomDirectives>,
 }
 
@@ -104,7 +109,17 @@ pub fn compile_snapshot_routes(snapshot: &Snapshot) -> HashMap<String, CompiledR
 }
 
 fn compile_route(route: &Route) -> CompiledRouteMeta {
-    let upstream_authority: Arc<str> = Arc::from(format_authority(&route.upstream_host, route.upstream_port));
+    let host: Arc<str> = Arc::from(route.hostname.as_str());
+    let authority = format_authority(&route.upstream_host, route.upstream_port);
+    let upstream_host_header = HeaderValue::from_str(&authority).ok();
+    let upstream_authority: Arc<str> = Arc::from(authority);
+    let upstream_target = Arc::new(Upstream {
+        scheme: route.scheme,
+        host: route.upstream_host.clone(),
+        port: route.upstream_port,
+    });
+    let upstream_sni = (route.scheme == Scheme::Https)
+        .then(|| Arc::from(route.upstream_host.trim_matches(['[', ']'])));
     let custom = route
         .parsed_custom
         .as_ref()
@@ -120,7 +135,11 @@ fn compile_route(route: &Route) -> CompiledRouteMeta {
                 .map(compile_directives)
         });
     CompiledRouteMeta {
+        host,
         upstream_authority,
+        upstream_host_header,
+        upstream_target,
+        upstream_sni,
         custom,
     }
 }

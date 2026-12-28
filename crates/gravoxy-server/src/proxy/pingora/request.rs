@@ -11,7 +11,7 @@ use pingora::proxy::Session;
 use crate::proxy::access_control::{evaluate_access_async, AccessVerdict};
 use crate::proxy::custom_apply::{evaluate_preflight, resolve_scope, ForwardOptions, PreflightOutcome};
 use crate::proxy::decision::{match_route, RouteDecision};
-use crate::proxy::http_helpers::{is_websocket_upgrade, origin_form};
+use crate::proxy::http_helpers::{is_websocket_upgrade, origin_form_str};
 use crate::proxy::telemetry::RequestMeta;
 use crate::proxy::ProxyState;
 use crate::tls_listener::SniName;
@@ -57,9 +57,9 @@ pub async fn handle_request_filter(
     ctx.peer = peer;
     ctx.is_tls = is_tls;
 
-    let path_and_query = origin_form(&req_header.uri);
+    let path_and_query = origin_form_str(&req_header.uri);
     if let Some(resp) = crate::proxy::match_acme_challenge(
-        &path_and_query,
+        path_and_query,
         &state.challenges,
         &state.logs,
         is_tls,
@@ -71,7 +71,7 @@ pub async fn handle_request_filter(
     }
 
     let host_header = match resolve_authority(req_header) {
-        Ok(h) => h.map(str::to_string),
+        Ok(h) => h,
         Err(()) => {
             return respond_plain(session, ctx, StatusCode::BAD_REQUEST, "bad request authority", "ambiguous").await;
         }
@@ -81,20 +81,14 @@ pub async fn handle_request_filter(
         peer,
         is_tls,
         &req_header.method,
-        host_header.as_deref().unwrap_or(""),
-        &path_and_query,
+        host_header.unwrap_or(""),
+        path_and_query,
         &req_header.headers,
     );
     let client_ip = meta.client_ip;
     let loaded = state.snapshots.current_loaded();
     let snapshot = loaded.as_ref().map(|l| l.snapshot.as_ref());
-    let decision = match_route(
-        snapshot,
-        host_header.as_deref(),
-        &path_and_query,
-        is_tls,
-        sni,
-    );
+    let decision = match_route(snapshot, host_header, path_and_query, is_tls, sni);
     ctx.meta = Some(meta);
 
     match decision {
@@ -103,7 +97,7 @@ pub async fn handle_request_filter(
             respond_error(session, ctx, StatusCode::SERVICE_UNAVAILABLE, &accept, "No valid routing snapshot is loaded.", "not_ready").await
         }
         RouteDecision::UnknownHost => {
-            let (resp, outcome) = crate::proxy::telemetry::unknown_host_response(state, &path_and_query);
+            let (resp, outcome) = crate::proxy::telemetry::unknown_host_response(state, path_and_query);
             ctx.status_override = Some(resp.status().as_u16());
             ctx.outcome = outcome;
             ctx.responded_early = true;
@@ -134,8 +128,13 @@ pub async fn handle_request_filter(
         }
         RouteDecision::Forward { route } => {
             let host = route.hostname.as_str();
-            ctx.host = host.to_string();
+            let compiled_route = loaded.as_ref().and_then(|l| l.routes.get(host));
+            let host_arc: Arc<str> = compiled_route
+                .map(|m| Arc::clone(&m.host))
+                .unwrap_or_else(|| Arc::from(host));
+            ctx.host = Some(Arc::clone(&host_arc));
             ctx.acl_id = route.access_list.as_ref().map(ToString::to_string);
+            ctx.forwarded_host_header = session.req_header().headers.get(HOST).cloned();
 
             let mut strip_auth = false;
             if let (Some(snap), Some(acl_id)) = (snapshot, route.access_list.as_ref()) {
@@ -168,11 +167,10 @@ pub async fn handle_request_filter(
             }
 
             let req_headers = &session.req_header().headers;
-            let compiled_route = loaded.as_ref().and_then(|l| l.routes.get(host));
             let (compiled_scope, loc_key) = compiled_route
                 .and_then(|m| m.custom.as_ref())
                 .map(|c| {
-                    let (s, k) = c.resolve_for_path(&path_and_query);
+                    let (s, k) = c.resolve_for_path(path_and_query);
                     (Some(Arc::clone(s)), k.filter(|_| s.has_preflight_rules).map(str::to_string))
                 })
                 .unwrap_or((None, None));
@@ -196,13 +194,26 @@ pub async fn handle_request_filter(
             } else {
                 String::new()
             };
+            let host_header_arc = ctx
+                .meta
+                .as_ref()
+                .map(|m| Arc::clone(&m.host))
+                .unwrap_or_else(|| Arc::clone(&host_arc));
+            let original_uri = if needs_var_ctx
+                || has_raw_fallback
+                || compiled_scope.as_ref().is_some_and(|s| s.has_preflight_rules)
+            {
+                path_and_query.to_string()
+            } else {
+                String::new()
+            };
             let mut opts = ForwardOptions::defaults(
                 strip_auth,
                 route.websockets,
                 route.hsts,
-                host_header.unwrap_or_else(|| host.to_string()),
-                host.to_string(),
-                path_and_query,
+                host_header_arc,
+                host_arc,
+                original_uri,
                 method,
                 user_agent,
                 client_ip,
@@ -289,6 +300,8 @@ pub async fn handle_request_filter(
                 ctx.is_lb = true;
                 ctx.single_authority = None;
                 ctx.single_target = None;
+                ctx.upstream_host_header = None;
+                ctx.upstream_sni = None;
                 ctx.lb_targets = state.lb.ordered_targets(lb, client_ip);
                 ctx.lb_max_tries = tries;
                 ctx.lb_cooldown_secs = lb.fail_cooldown_secs;
@@ -296,11 +309,19 @@ pub async fn handle_request_filter(
                 ctx.is_lb = false;
                 ctx.lb_targets.clear();
                 ctx.single_authority = compiled_route.map(|m| Arc::clone(&m.upstream_authority));
-                ctx.single_target = Some(gravoxy_core::Upstream {
-                    scheme: route.scheme,
-                    host: route.upstream_host.clone(),
-                    port: route.upstream_port,
-                });
+                ctx.upstream_host_header = compiled_route.and_then(|m| m.upstream_host_header.clone());
+                ctx.upstream_sni = compiled_route.and_then(|m| m.upstream_sni.clone());
+                ctx.single_target = Some(
+                    compiled_route
+                        .map(|m| Arc::clone(&m.upstream_target))
+                        .unwrap_or_else(|| {
+                            Arc::new(gravoxy_core::Upstream {
+                                scheme: route.scheme,
+                                host: route.upstream_host.clone(),
+                                port: route.upstream_port,
+                            })
+                        }),
+                );
                 ctx.lb_max_tries = 1;
                 ctx.lb_cooldown_secs = 0;
             }

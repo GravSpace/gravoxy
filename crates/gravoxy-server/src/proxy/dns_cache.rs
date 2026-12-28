@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use arc_swap::ArcSwap;
 use gravoxy_core::UpstreamPolicy;
 
 const MAX_CACHE_ENTRIES: usize = 4_096;
@@ -17,13 +18,16 @@ struct CacheEntry {
     policy_gen: u64,
 }
 
-/// Thread-safe DNS cache that only stores addresses vetted by [`UpstreamPolicy`].
+type CacheMap = HashMap<String, Vec<(u16, CacheEntry)>>;
+
+/// Thread-safe, wait-free-read DNS cache that only stores addresses vetted by [`UpstreamPolicy`].
 ///
 /// Entries are automatically invalidated when `policy_gen` changes (e.g. an operator
 /// updates `GRAVOXY_UPSTREAM_NETWORKS` or `GRAVOXY_UPSTREAM_PORTS`).
 pub struct DnsCache {
     ttl: Duration,
-    entries: RwLock<HashMap<String, Vec<(u16, CacheEntry)>>>,
+    entries: ArcSwap<CacheMap>,
+    write_lock: Mutex<()>,
 }
 
 impl Default for DnsCache {
@@ -37,7 +41,31 @@ impl DnsCache {
     pub fn new(ttl: Duration) -> Self {
         Self {
             ttl,
-            entries: RwLock::new(HashMap::new()),
+            entries: ArcSwap::from_pointee(HashMap::new()),
+            write_lock: Mutex::new(()),
+        }
+    }
+
+    /// Look up a cached validated address without cloning an `Arc` or taking a lock.
+    ///
+    /// Returns `None` for IP literals (must always be checked directly against `UpstreamPolicy`),
+    /// cache misses, expired entries, or stale `policy_gen`.
+    pub fn get_first_cached(&self, host: &str, port: u16, policy_gen: u64) -> Option<SocketAddr> {
+        if self.ttl.is_zero() || is_ip_literal(host) {
+            return None;
+        }
+        let now = Instant::now();
+        let guard = self.entries.load();
+        let ports = if host.bytes().any(|b| b.is_ascii_uppercase()) {
+            guard.get(&host.to_ascii_lowercase())?
+        } else {
+            guard.get(host)?
+        };
+        let (_, entry) = ports.iter().find(|(p, _)| *p == port)?;
+        if entry.policy_gen == policy_gen && entry.expires_at > now {
+            entry.addrs.first().copied()
+        } else {
+            None
         }
     }
 
@@ -51,7 +79,7 @@ impl DnsCache {
         host: &str,
         port: u16,
     ) -> Result<Arc<[SocketAddr]>> {
-        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        let bare = strip_brackets(host);
         if let Ok(ip) = bare.parse::<IpAddr>() {
             policy
                 .check_address_on_port(ip, Some(port))
@@ -74,7 +102,7 @@ impl DnsCache {
 
     fn get(&self, host: &str, port: u16, policy_gen: u64) -> Option<Arc<[SocketAddr]>> {
         let now = Instant::now();
-        let guard = self.entries.read().ok()?;
+        let guard = self.entries.load();
         let ports = if host.bytes().any(|b| b.is_ascii_uppercase()) {
             guard.get(&host.to_ascii_lowercase())?
         } else {
@@ -90,23 +118,24 @@ impl DnsCache {
 
     fn insert(&self, host: &str, port: u16, policy_gen: u64, addrs: Arc<[SocketAddr]>) {
         let now = Instant::now();
-        let Ok(mut guard) = self.entries.write() else {
+        let Ok(_writer) = self.write_lock.lock() else {
             return;
         };
-        if guard.len() >= MAX_CACHE_ENTRIES {
-            guard.retain(|_, list| {
+        let mut next = (**self.entries.load()).clone();
+        if next.len() >= MAX_CACHE_ENTRIES {
+            next.retain(|_, list| {
                 list.retain(|(_, e)| e.expires_at > now && e.policy_gen == policy_gen);
                 !list.is_empty()
             });
-            if guard.len() >= MAX_CACHE_ENTRIES {
-                let drop_n = guard.len() / 4;
-                let keys: Vec<_> = guard.keys().take(drop_n).cloned().collect();
+            if next.len() >= MAX_CACHE_ENTRIES {
+                let drop_n = next.len() / 4;
+                let keys: Vec<_> = next.keys().take(drop_n).cloned().collect();
                 for k in keys {
-                    guard.remove(&k);
+                    next.remove(&k);
                 }
             }
         }
-        let list = guard.entry(host.to_ascii_lowercase()).or_default();
+        let list = next.entry(host.to_ascii_lowercase()).or_default();
         let entry = CacheEntry {
             addrs,
             expires_at: now + self.ttl,
@@ -117,18 +146,33 @@ impl DnsCache {
         } else {
             list.push((port, entry));
         }
+        self.entries.store(Arc::new(next));
     }
 
     /// Clear expired or stale entries during periodic maintenance.
     pub fn prune(&self, current_policy_gen: u64) {
         let now = Instant::now();
-        if let Ok(mut guard) = self.entries.write() {
-            guard.retain(|_, list| {
-                list.retain(|(_, e)| e.expires_at > now && e.policy_gen == current_policy_gen);
-                !list.is_empty()
-            });
+        let Ok(_writer) = self.write_lock.lock() else {
+            return;
+        };
+        let mut next = (**self.entries.load()).clone();
+        let before = next.len();
+        next.retain(|_, list| {
+            list.retain(|(_, e)| e.expires_at > now && e.policy_gen == current_policy_gen);
+            !list.is_empty()
+        });
+        if next.len() != before {
+            self.entries.store(Arc::new(next));
         }
     }
+}
+
+fn strip_brackets(host: &str) -> &str {
+    host.trim_start_matches('[').trim_end_matches(']')
+}
+
+fn is_ip_literal(host: &str) -> bool {
+    strip_brackets(host).parse::<IpAddr>().is_ok()
 }
 
 /// Resolve the upstream without caching and require every address to pass `policy`.
@@ -177,6 +221,10 @@ mod tests {
 
         cache.insert("svc.internal", 8080, 1, Arc::clone(&ok));
         assert_eq!(cache.get("svc.internal", 8080, 1).as_deref(), Some(ok.as_ref()));
+        assert_eq!(cache.get_first_cached("SVC.Internal", 8080, 1), Some(ok[0]));
+        assert_eq!(cache.get_first_cached("10.0.0.5", 8080, 1), None);
         assert_eq!(cache.get("svc.internal", 8080, 2), None);
+        cache.prune(2);
+        assert_eq!(cache.get_first_cached("svc.internal", 8080, 1), None);
     }
 }

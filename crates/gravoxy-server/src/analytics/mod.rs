@@ -4,6 +4,7 @@ pub mod events;
 pub mod geo;
 pub mod privacy;
 pub mod query;
+pub mod raw;
 pub mod schema;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ use time::OffsetDateTime;
 use tokio::sync::mpsc;
 
 use crate::runtime_settings::RuntimeSettings;
+use geo::GeoResolver;
+use raw::RawAccessEvent;
 
 const CHANNEL_CAPACITY: usize = 4096;
 const BATCH_SIZE: usize = 100;
@@ -60,7 +63,7 @@ pub struct AccessEvent {
 /// Non-blocking sink fed by the proxy listener and drained by a batch worker.
 #[derive(Clone)]
 pub struct AnalyticsSink {
-    tx: Option<mpsc::Sender<AccessEvent>>,
+    tx: Option<mpsc::Sender<RawAccessEvent>>,
     dropped: Arc<AtomicU64>,
 }
 
@@ -75,18 +78,18 @@ impl Default for AnalyticsSink {
 
 impl AnalyticsSink {
     /// Start a background batch writer and periodic retention pruner backed by libSQL.
-    pub fn spawn(conn: Connection, settings: Arc<RuntimeSettings>) -> Self {
-        let (tx, rx) = mpsc::channel::<AccessEvent>(CHANNEL_CAPACITY);
-        tokio::spawn(run_writer(conn, rx, settings));
+    pub fn spawn(conn: Connection, settings: Arc<RuntimeSettings>, geo: Arc<GeoResolver>) -> Self {
+        let (tx, rx) = mpsc::channel::<RawAccessEvent>(CHANNEL_CAPACITY);
+        tokio::spawn(run_writer(conn, rx, settings, geo));
         Self {
             tx: Some(tx),
             dropped: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    /// Reserve a bounded channel slot before constructing the event so a full
+    /// Reserve a bounded channel slot before constructing the raw event so a full
     /// channel never wastes CPU allocating and discarding telemetry records.
-    pub fn record_with<F: FnOnce() -> AccessEvent>(&self, build: F) {
+    pub fn record_with<F: FnOnce() -> RawAccessEvent>(&self, build: F) {
         let Some(tx) = &self.tx else { return };
         match tx.try_reserve() {
             Ok(permit) => permit.send(build()),
@@ -104,8 +107,9 @@ impl AnalyticsSink {
 
 async fn run_writer(
     conn: Connection,
-    mut rx: mpsc::Receiver<AccessEvent>,
+    mut rx: mpsc::Receiver<RawAccessEvent>,
     settings: Arc<RuntimeSettings>,
+    geo: Arc<GeoResolver>,
 ) {
     let mut batch: Vec<AccessEvent> = Vec::with_capacity(BATCH_SIZE);
     let mut flush_tick = tokio::time::interval(FLUSH_INTERVAL);
@@ -117,8 +121,8 @@ async fn run_writer(
         tokio::select! {
             maybe = rx.recv() => {
                 match maybe {
-                    Some(ev) => {
-                        batch.push(ev);
+                    Some(raw) => {
+                        batch.push(raw.into_access_event(&geo));
                         if batch.len() >= BATCH_SIZE {
                             flush_batch(&conn, &mut batch).await;
                         }

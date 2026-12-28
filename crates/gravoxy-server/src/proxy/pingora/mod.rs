@@ -14,6 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use bytes::Bytes;
 use gravoxy_core::Upstream;
+use http::header::HeaderValue;
 use pingora::http::{RequestHeader, ResponseHeader};
 use pingora::prelude::*;
 use pingora::proxy::{FailToProxy, ProxyHttp, Session};
@@ -31,13 +32,16 @@ pub struct ProxyCtx {
     pub is_tls: bool,
     pub meta: Option<RequestMeta>,
     pub opts: Option<ForwardOptions>,
-    pub host: String,
+    pub host: Option<Arc<str>>,
     pub actor: Option<String>,
     pub acl_id: Option<String>,
     pub outcome: &'static str,
     pub upstream_authority: Option<Arc<str>>,
+    pub upstream_host_header: Option<HeaderValue>,
+    pub forwarded_host_header: Option<HeaderValue>,
+    pub upstream_sni: Option<Arc<str>>,
     pub single_authority: Option<Arc<str>>,
-    pub single_target: Option<Upstream>,
+    pub single_target: Option<Arc<Upstream>>,
     pub is_lb: bool,
     pub lb_targets: Vec<Upstream>,
     pub lb_idx: usize,
@@ -59,11 +63,14 @@ impl Default for ProxyCtx {
             is_tls: false,
             meta: None,
             opts: None,
-            host: String::new(),
+            host: None,
             actor: None,
             acl_id: None,
             outcome: "proxied",
             upstream_authority: None,
+            upstream_host_header: None,
+            forwarded_host_header: None,
+            upstream_sni: None,
             single_authority: None,
             single_target: None,
             is_lb: false,
@@ -169,6 +176,12 @@ impl ProxyHttp for GravoxyProxy {
 
     async fn logging(&self, session: &mut Session, e: Option<&Error>, ctx: &mut Self::CTX) {
         logging::record_access(&self.state, session, e, ctx);
+    }
+}
+
+impl ProxyCtx {
+    pub(super) fn host_str(&self) -> &str {
+        self.host.as_deref().unwrap_or("")
     }
 }
 

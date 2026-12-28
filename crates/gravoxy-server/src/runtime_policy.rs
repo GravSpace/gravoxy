@@ -204,6 +204,12 @@ impl RuntimePolicy {
         Arc::clone(&self.inner.load().snapshot.trusted_proxies)
     }
 
+    /// Borrow the active trusted reverse proxy CIDRs without cloning an `Arc`.
+    pub fn with_trusted_proxies<R>(&self, f: impl FnOnce(&[Network]) -> R) -> R {
+        let guard = self.inner.load();
+        f(&guard.snapshot.trusted_proxies)
+    }
+
     /// Current active browser `Origin` allowlist and whether it is explicit.
     pub fn origin_policy(&self) -> (Arc<Vec<String>>, bool) {
         let guard = self.inner.load();

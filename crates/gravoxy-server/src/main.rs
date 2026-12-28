@@ -144,7 +144,11 @@ async fn bootstrap_app() -> Result<BootstrapBundle> {
         );
     }
 
-    let analytics = analytics::AnalyticsSink::spawn(conn.clone(), Arc::clone(&runtime_settings));
+    let analytics = analytics::AnalyticsSink::spawn(
+        conn.clone(),
+        Arc::clone(&runtime_settings),
+        Arc::clone(&geo),
+    );
     let streams = Arc::new(proxy::stream::StreamSupervisor::default());
     let lb = Arc::new(proxy::load_balancer::LbRuntime::default());
     let dns_cache = Arc::new(proxy::dns_cache::DnsCache::new(Duration::from_secs(
@@ -191,7 +195,6 @@ async fn bootstrap_app() -> Result<BootstrapBundle> {
         analytics,
         runtime_settings,
         runtime_policy: Arc::clone(&runtime_policy),
-        geo,
     };
 
     let control_plane = proxy::pingora::server::ControlPlaneHandles {
@@ -228,9 +231,12 @@ async fn make_dummy_state(
         dns_cache: Arc::new(proxy::dns_cache::DnsCache::default()),
         rate_limiter: Arc::new(proxy::rate_limit::RateLimiter::default()),
         logs: proxy::log_sink::LogSink::default(),
-        analytics: analytics::AnalyticsSink::spawn(conn, Arc::clone(&runtime_settings)),
+        analytics: analytics::AnalyticsSink::spawn(
+            conn,
+            Arc::clone(&runtime_settings),
+            Arc::clone(&geo),
+        ),
         runtime_settings,
         runtime_policy,
-        geo,
     })
 }

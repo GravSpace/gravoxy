@@ -26,7 +26,6 @@ use tokio::sync::Mutex;
 
 use super::GravoxyProxy;
 use crate::acme::ChallengeRegistry;
-use crate::analytics::geo::GeoResolver;
 use crate::analytics::AnalyticsSink;
 use crate::config::{Config, CookieSecureMode};
 use crate::proxy::dns_cache::DnsCache;
@@ -153,7 +152,6 @@ fn harness() -> &'static TestHarness {
             analytics: AnalyticsSink::default(),
             runtime_settings: Arc::new(RuntimeSettings::default()),
             runtime_policy: Arc::new(RuntimePolicy::new(&cfg, None)),
-            geo: Arc::new(GeoResolver::open(None, None)),
         };
         let sni = SniResolver::new(Arc::clone(&snapshots), tls_dir, Arc::new(CertificateCache::default()));
 
