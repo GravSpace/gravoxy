@@ -58,6 +58,7 @@ pub struct AppSettings {
     pub default_unknown_host: UnknownHostBehavior,
     pub default_redirect_url: String,
     pub access_log_enabled: bool,
+    pub anonymize_ip: bool,
     pub log_retention_days: u16,
     pub default_theme: ThemePreference,
 }
@@ -72,6 +73,7 @@ impl Default for AppSettings {
             default_unknown_host: UnknownHostBehavior::NotFound,
             default_redirect_url: String::new(),
             access_log_enabled: true,
+            anonymize_ip: false,
             log_retention_days: 14,
             default_theme: ThemePreference::System,
         }

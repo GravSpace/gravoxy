@@ -39,6 +39,7 @@ http-body-util = "0.1"
 bytes = "1"
 http = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+maxminddb = "0.24"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

@@ -80,145 +80,114 @@
   }
 </script>
 
-<section class="gx-enter space-y-6">
+<section class="gx-enter space-y-5">
   <PageHeader
     title="Settings"
-    subtitle="Preferensi ACME Let's Encrypt, perilaku host tidak dikenal, retensi log, dan tema."
+    subtitle="Preferensi ACME Let's Encrypt, perilaku host tidak dikenal, analitik & privasi IP, serta kebijakan lingkungan."
   />
 
   <InlineError messages={error ? [error] : []} />
 
-  <div class="grid gap-6 lg:grid-cols-3">
-    <section class="gx-card p-6 lg:col-span-2">
-      <div class="flex items-center gap-2 border-b border-hairline pb-4">
-        <Icons name="settings" size={16} class="text-text-muted" />
-        <h2 class="text-base font-medium text-text">Konfigurasi Aplikasi</h2>
-      </div>
-
-      {#if loading || !settings}
-        <p class="mt-4 text-sm text-text-muted">Memuat pengaturan…</p>
-      {:else}
-        <form onsubmit={save} class="mt-5 space-y-5">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label for="set-theme" class="block text-sm font-medium">Tema tampilan</label>
-              <div class="mt-1.5">
-                <SelectField
-                  id="set-theme"
-                  value={theme}
-                  options={themeOptions}
-                  onChange={(next) => {
-                    const val = next as ThemePreference;
-                    onThemeChange(val);
-                    if (settings) settings.default_theme = val;
-                  }}
-                />
-              </div>
+  {#if loading || !settings}
+    <p class="text-sm text-text-muted" role="status">Memuat pengaturan…</p>
+  {:else}
+    <form onsubmit={save} class="gx-bento">
+      <div class="gx-bento-span-8 grid grid-cols-1 gap-4">
+        <section class="gx-bento-tile space-y-4">
+          <div class="flex items-center gap-2 border-b border-hairline pb-3">
+            <Icons name="monitor" size={16} class="text-accent" />
+            <h2 class="text-base font-medium text-text">Tampilan & Tema</h2>
+          </div>
+          <div>
+            <label for="set-theme" class="block text-sm font-medium">Tema default kontrol panel</label>
+            <div class="mt-1.5 max-w-xs">
+              <SelectField
+                id="set-theme"
+                value={theme}
+                options={themeOptions}
+                onChange={(next) => {
+                  const val = next as ThemePreference;
+                  onThemeChange(val);
+                  if (settings) settings.default_theme = val;
+                }}
+              />
             </div>
+          </div>
+        </section>
+
+        <section class="gx-bento-tile space-y-4">
+          <div class="flex items-center gap-2 border-b border-hairline pb-3">
+            <Icons name="shield" size={16} class="text-accent" />
+            <h2 class="text-base font-medium text-text">ACME & Pembaruan Sertifikat</h2>
+          </div>
+          <div class="grid gap-4 sm:grid-cols-2">
             <div>
               <label for="set-acme-dir" class="block text-sm font-medium">Direktori ACME</label>
               <div class="mt-1.5">
-                <SelectField
-                  id="set-acme-dir"
-                  disabled={!canEdit}
-                  bind:value={settings.acme_directory}
-                  options={acmeDirOptions}
-                />
+                <SelectField id="set-acme-dir" disabled={!canEdit} bind:value={settings.acme_directory} options={acmeDirOptions} />
               </div>
             </div>
-          </div>
-
-          <div class="grid gap-4 sm:grid-cols-2">
             <Field>
-              <FieldLabel for="set-acme-email" class="block text-sm font-medium">Email kontak ACME</FieldLabel>
-              <Input
-                id="set-acme-email"
-                type="email"
-                disabled={!canEdit}
-                bind:value={settings.acme_email}
-                placeholder="certs@example.com"
-                class="gx-input mt-1.5 disabled:opacity-60"
-              />
-            </Field>
-            <Field>
-              <FieldLabel for="set-renew-days" class="block text-sm font-medium">Perpanjang otomatis (hari)</FieldLabel>
-              <input
-                id="set-renew-days"
-                type="number"
-                disabled={!canEdit}
-                bind:value={settings.renew_days_before_expiry}
-                class="gx-input mt-1.5 tabular-nums disabled:opacity-60"
-              />
+              <FieldLabel for="set-renew-days" class="block text-sm font-medium">Perpanjang sebelum (hari)</FieldLabel>
+              <input id="set-renew-days" type="number" disabled={!canEdit} bind:value={settings.renew_days_before_expiry} class="gx-input mt-1.5 tabular-nums disabled:opacity-60" />
             </Field>
           </div>
+          <Field>
+            <FieldLabel for="set-acme-email" class="block text-sm font-medium">Email kontak ACME</FieldLabel>
+            <Input id="set-acme-email" type="email" disabled={!canEdit} bind:value={settings.acme_email} placeholder="certs@example.com" class="gx-input mt-1.5 disabled:opacity-60" />
+          </Field>
+          <div class="gx-switch-row rounded-control border border-hairline bg-surface-inset px-3.5 py-2.5">
+            <div>
+              <p class="text-sm font-medium text-text">Auto-renew aktif</p>
+              <p class="text-xs text-text-muted">Perbarui sertifikat ACME otomatis sebelum kedaluwarsa</p>
+            </div>
+            <Switch disabled={!canEdit} checked={settings.auto_renew_enabled} onCheckedChange={(v) => { if (settings) settings.auto_renew_enabled = v; }} aria-label="Auto-renew aktif">
+              <SwitchThumb />
+            </Switch>
+          </div>
+        </section>
 
+        <section class="gx-bento-tile space-y-4">
+          <div class="flex items-center gap-2 border-b border-hairline pb-3">
+            <Icons name="activity" size={16} class="text-accent" />
+            <h2 class="text-base font-medium text-text">Proxy, Analitik & Privasi IP</h2>
+          </div>
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
               <label for="set-unknown" class="block text-sm font-medium">Aksi host tidak dikenal</label>
               <div class="mt-1.5">
-                <SelectField
-                  id="set-unknown"
-                  disabled={!canEdit}
-                  bind:value={settings.default_unknown_host}
-                  options={unknownHostOptions}
-                />
+                <SelectField id="set-unknown" disabled={!canEdit} bind:value={settings.default_unknown_host} options={unknownHostOptions} />
               </div>
             </div>
             <Field>
-              <FieldLabel for="set-retention" class="block text-sm font-medium">Retensi log (hari)</FieldLabel>
-              <input
-                id="set-retention"
-                type="number"
-                disabled={!canEdit}
-                bind:value={settings.log_retention_days}
-                class="gx-input mt-1.5 tabular-nums disabled:opacity-60"
-              />
+              <FieldLabel for="set-retention" class="block text-sm font-medium">Retensi analitik (hari)</FieldLabel>
+              <input id="set-retention" type="number" disabled={!canEdit} bind:value={settings.log_retention_days} class="gx-input mt-1.5 tabular-nums disabled:opacity-60" />
             </Field>
           </div>
 
           {#if settings.default_unknown_host === 'redirect'}
             <Field>
               <FieldLabel for="set-redir-url" class="block text-sm font-medium">URL redirect default</FieldLabel>
-              <Input
-                id="set-redir-url"
-                disabled={!canEdit}
-                bind:value={settings.default_redirect_url}
-                placeholder="https://example.com"
-                class="gx-input mt-1.5 disabled:opacity-60"
-              />
+              <Input id="set-redir-url" disabled={!canEdit} bind:value={settings.default_redirect_url} placeholder="https://example.com" class="gx-input mt-1.5 disabled:opacity-60" />
             </Field>
           {/if}
 
           <div class="gx-switch-group">
             <div class="gx-switch-row">
               <div>
-                <p class="text-sm font-medium text-text">Auto-renew aktif</p>
-                <p class="text-xs text-text-muted">Perbarui sertifikat ACME otomatis sebelum kedaluwarsa</p>
+                <p class="text-sm font-medium text-text">Analitik & access log proxy aktif</p>
+                <p class="text-xs text-text-muted">Catat statistik request secara non-blocking sesuai masa retensi</p>
               </div>
-              <Switch
-                disabled={!canEdit}
-                checked={settings.auto_renew_enabled}
-                onCheckedChange={(v) => {
-                  if (settings) settings.auto_renew_enabled = v;
-                }}
-                aria-label="Auto-renew aktif"
-              >
+              <Switch disabled={!canEdit} checked={settings.access_log_enabled} onCheckedChange={(v) => { if (settings) settings.access_log_enabled = v; }} aria-label="Access log aktif">
                 <SwitchThumb />
               </Switch>
             </div>
             <div class="gx-switch-row">
               <div>
-                <p class="text-sm font-medium text-text">Access log proxy aktif</p>
-                <p class="text-xs text-text-muted">Catat permintaan trafik HTTP masuk sesuai retensi log</p>
+                <p class="text-sm font-medium text-text">Anonimisasi IP klien</p>
+                <p class="text-xs text-text-muted">Samarkan IP sebelum disimpan (/24 untuk IPv4, /48 untuk IPv6)</p>
               </div>
-              <Switch
-                disabled={!canEdit}
-                checked={settings.access_log_enabled}
-                onCheckedChange={(v) => {
-                  if (settings) settings.access_log_enabled = v;
-                }}
-                aria-label="Access log aktif"
-              >
+              <Switch disabled={!canEdit} checked={settings.anonymize_ip} onCheckedChange={(v) => { if (settings) settings.anonymize_ip = v; }} aria-label="Anonimisasi IP klien">
                 <SwitchThumb />
               </Switch>
             </div>
@@ -235,10 +204,12 @@
               Hanya Admin yang dapat menyimpan pengaturan sistem.
             </FieldDescription>
           {/if}
-        </form>
-      {/if}
-    </section>
+        </section>
+      </div>
 
-    <EnvPolicyCard {envPolicy} />
-  </div>
+      <div class="gx-bento-span-4 flex flex-col">
+        <EnvPolicyCard {envPolicy} />
+      </div>
+    </form>
+  {/if}
 </section>

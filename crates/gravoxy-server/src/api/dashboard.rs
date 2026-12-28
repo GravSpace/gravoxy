@@ -7,6 +7,7 @@ use axum::Json;
 use gravoxy_core::routing::HostType;
 use time::{Duration, OffsetDateTime};
 
+use crate::analytics::query::load_dashboard_traffic;
 use crate::store;
 use crate::store::access_lists::list_access_list_views;
 use crate::store::certificates::list_certificate_records;
@@ -67,6 +68,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap) -> Respo
     let recent_audit = store::list_audit_events(&state.db, 8, 0)
         .await
         .unwrap_or_default();
+    let traffic_24h = load_dashboard_traffic(&state.db).await.ok();
 
     (
         StatusCode::OK,
@@ -83,6 +85,7 @@ pub async fn summary(State(state): State<AppState>, headers: HeaderMap) -> Respo
             },
             "expiring_certificates": expiring_certs,
             "recent_audit": recent_audit,
+            "traffic_24h": traffic_24h,
         })),
     )
         .into_response()

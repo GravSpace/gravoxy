@@ -10,6 +10,7 @@ pub mod forward;
 pub mod load_balancer;
 pub mod log_sink;
 pub mod stream;
+pub mod telemetry;
 #[cfg(test)]
 mod tests;
 
@@ -19,9 +20,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use gravoxy_core::load_balance::LoadBalanceConfig;
+use gravoxy_core::policy::Network;
 use gravoxy_core::{Scheme, Upstream, UpstreamPolicy};
 use http_body_util::Full;
-use hyper::body::Incoming;
+use hyper::body::{Body, Incoming};
 use hyper::header::{HeaderValue, HOST, LOCATION, WWW_AUTHENTICATE};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -30,12 +32,16 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::acme::ChallengeRegistry;
+use crate::analytics::geo::GeoResolver;
+use crate::analytics::AnalyticsSink;
+use crate::runtime_settings::RuntimeSettings;
 use crate::snapshot_store::SnapshotStore;
 
 use access_control::{evaluate_access, AccessVerdict};
 pub use decision::{decide_request, Decision};
 use load_balancer::LbRuntime;
 use log_sink::LogSink;
+use telemetry::{EmitOutcome, RequestMeta};
 
 /// Shared proxy state.
 #[derive(Clone)]
@@ -46,6 +52,10 @@ pub struct ProxyState {
     pub challenges: ChallengeRegistry,
     pub lb: Arc<LbRuntime>,
     pub logs: LogSink,
+    pub analytics: AnalyticsSink,
+    pub runtime_settings: Arc<RuntimeSettings>,
+    pub trusted_proxies: Arc<Vec<Network>>,
+    pub geo: Arc<GeoResolver>,
 }
 
 fn looks_like_tls(first_byte: u8) -> bool {
@@ -189,6 +199,14 @@ async fn handle_request(
         .get(HOST)
         .and_then(|value: &HeaderValue| value.to_str().ok())
         .map(str::to_string);
+    let meta = RequestMeta::capture(
+        peer,
+        is_tls,
+        req.method(),
+        host_header.as_deref().unwrap_or(""),
+        &path_and_query,
+        req.headers(),
+    );
 
     match decide_request(
         snapshot.as_ref(),
@@ -197,22 +215,39 @@ async fn handle_request(
         is_tls,
         sni,
     ) {
-        Decision::NotReady => forward::text(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "gravoxy: no valid routing snapshot is loaded",
-        ),
-        Decision::UnknownHost | Decision::HostNotFound => {
+        Decision::NotReady => {
+            telemetry::emit_status(&state, &meta, 503, "not_ready", "anonymous", None);
+            forward::text(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "gravoxy: no valid routing snapshot is loaded",
+            )
+        }
+        Decision::UnknownHost => {
+            let (resp, outcome) = telemetry::unknown_host_response(&state, &path_and_query);
+            telemetry::emit_status(&state, &meta, resp.status().as_u16(), outcome, "anonymous", None);
+            resp
+        }
+        Decision::HostNotFound => {
+            telemetry::emit_status(&state, &meta, 404, "not_found", "anonymous", None);
             forward::text(StatusCode::NOT_FOUND, "not found")
         }
         Decision::AmbiguousAuthority => {
+            telemetry::emit_status(&state, &meta, 400, "ambiguous", "anonymous", None);
             forward::text(StatusCode::BAD_REQUEST, "bad request authority")
         }
         Decision::ExploitBlocked => {
-            state.logs.record("proxy", "warn", "blocked suspicious request path");
+            let client_ip = meta.client_ip(&state);
+            state.logs.record(
+                "proxy",
+                "warn",
+                &format!("blocked suspicious request host={} ip={client_ip} path={}", meta.host, path_and_query),
+            );
+            telemetry::emit_status(&state, &meta, 403, "blocked_exploit", "denied", None);
             forward::text(StatusCode::FORBIDDEN, "forbidden")
         }
         Decision::Redirect { status, location } => {
             let code = StatusCode::from_u16(status).unwrap_or(StatusCode::MOVED_PERMANENTLY);
+            telemetry::emit_status(&state, &meta, code.as_u16(), "redirect", "anonymous", None);
             let mut response = forward::text(code, "");
             if let Ok(value) = HeaderValue::from_str(&location) {
                 response.headers_mut().insert(LOCATION, value);
@@ -221,6 +256,7 @@ async fn handle_request(
         }
         Decision::RedirectToHttps { host } => {
             let location = format!("https://{host}{path_and_query}");
+            telemetry::emit_status(&state, &meta, 308, "redirect", "anonymous", None);
             let mut response = forward::text(StatusCode::PERMANENT_REDIRECT, "");
             if let Ok(value) = HeaderValue::from_str(&location) {
                 response.headers_mut().insert(LOCATION, value);
@@ -237,15 +273,30 @@ async fn handle_request(
             websockets,
         } => {
             let mut strip_auth = false;
+            let mut actor = "anonymous".to_string();
+            let acl_used = access_list.clone();
             if let (Some(snap), Some(acl_id)) = (snapshot.as_ref(), access_list.as_deref()) {
                 if let Some(acl) = snap.access_lists.get(acl_id) {
-                    match evaluate_access(acl, peer.ip(), req.headers()) {
-                        AccessVerdict::Allow { strip_auth: s } => strip_auth = s,
-                        AccessVerdict::Forbidden => {
-                            state.logs.record("proxy", "warn", &format!("{host} denied by access list"));
+                    let client_ip = meta.client_ip(&state);
+                    match evaluate_access(acl, client_ip, req.headers()) {
+                        AccessVerdict::Allow {
+                            strip_auth: s,
+                            auth_user,
+                        } => {
+                            strip_auth = s;
+                            if let Some(user) = auth_user {
+                                actor = user;
+                            }
+                        }
+                        AccessVerdict::Forbidden { attempted_user } => {
+                            let who = attempted_user.as_deref().unwrap_or("denied");
+                            state.logs.record("proxy", "warn", &format!("{host} denied by access list (ip={client_ip})"));
+                            telemetry::emit_status(&state, &meta, 403, "blocked_acl", who, acl_used);
                             return forward::text(StatusCode::FORBIDDEN, "forbidden");
                         }
-                        AccessVerdict::Unauthorized => {
+                        AccessVerdict::Unauthorized { attempted_user } => {
+                            let who = attempted_user.as_deref().unwrap_or("unauthorized");
+                            telemetry::emit_status(&state, &meta, 401, "unauthorized", who, acl_used);
                             let mut resp = forward::text(StatusCode::UNAUTHORIZED, "unauthorized");
                             resp.headers_mut().insert(
                                 WWW_AUTHENTICATE,
@@ -257,7 +308,7 @@ async fn handle_request(
                 }
             }
 
-            forward_with_lb(
+            let (resp, target, outcome) = forward_with_lb(
                 req,
                 &host,
                 upstream_host,
@@ -270,7 +321,21 @@ async fn handle_request(
                 websockets,
                 &state,
             )
-            .await
+            .await;
+            let resp_bytes = Body::size_hint(resp.body()).exact().unwrap_or(0) as usize;
+            telemetry::emit(
+                &state,
+                &meta,
+                EmitOutcome {
+                    status: resp.status().as_u16(),
+                    outcome,
+                    actor: &actor,
+                    upstream: Some(target),
+                    resp_bytes,
+                    acl_id: acl_used,
+                },
+            );
+            resp
         }
     }
 }
@@ -288,7 +353,7 @@ async fn forward_with_lb(
     strip_auth: bool,
     websockets: bool,
     state: &ProxyState,
-) -> Response<Full<Bytes>> {
+) -> (Response<Full<Bytes>>, String, &'static str) {
     if let Some(lb) = load_balance {
         let targets = state.lb.ordered_targets(&lb, peer.ip());
         if let Some(chosen) = targets.into_iter().next() {
@@ -298,7 +363,11 @@ async fn forward_with_lb(
                 .await
                 .is_err()
             {
-                return forward::text(StatusCode::BAD_GATEWAY, "bad gateway");
+                return (
+                    forward::text(StatusCode::BAD_GATEWAY, "bad gateway"),
+                    authority,
+                    "upstream_error",
+                );
             }
             return match forward::forward(
                 req,
@@ -314,29 +383,37 @@ async fn forward_with_lb(
             {
                 Ok(resp) => {
                     state.logs.record("proxy", "info", &format!("{host} -> {authority} {}", resp.status().as_u16()));
-                    resp
+                    (resp, authority, "proxied")
                 }
                 Err(status) => {
                     state.lb.mark_failed(&authority, lb.fail_cooldown_secs);
                     state.logs.record("proxy", "warn", &format!("{host} -> {authority} failed ({})", status.as_u16()));
-                    forward::text(status, status.canonical_reason().unwrap_or("bad gateway"))
+                    (
+                        forward::text(status, status.canonical_reason().unwrap_or("bad gateway")),
+                        authority,
+                        "upstream_error",
+                    )
                 }
             };
         }
     }
 
-    if forward::resolve_and_check(&state.policy, &upstream_host, upstream_port)
-        .await
-        .is_err()
-    {
-        return forward::text(StatusCode::BAD_GATEWAY, "bad gateway");
-    }
     let target = Upstream {
         scheme: if https { Scheme::Https } else { Scheme::Http },
         host: upstream_host.clone(),
         port: upstream_port,
     }
     .authority();
+    if forward::resolve_and_check(&state.policy, &upstream_host, upstream_port)
+        .await
+        .is_err()
+    {
+        return (
+            forward::text(StatusCode::BAD_GATEWAY, "bad gateway"),
+            target,
+            "upstream_error",
+        );
+    }
     match forward::forward(
         req,
         &upstream_host,
@@ -351,11 +428,15 @@ async fn forward_with_lb(
     {
         Ok(resp) => {
             state.logs.record("proxy", "info", &format!("{host} -> {target} {}", resp.status().as_u16()));
-            resp
+            (resp, target, "proxied")
         }
         Err(status) => {
             state.logs.record("proxy", "warn", &format!("{host} -> {target} failed ({})", status.as_u16()));
-            forward::text(status, status.canonical_reason().unwrap_or("bad gateway"))
+            (
+                forward::text(status, status.canonical_reason().unwrap_or("bad gateway")),
+                target,
+                "upstream_error",
+            )
         }
     }
 }

@@ -16,7 +16,7 @@
   }
 </script>
 
-<section class="gx-card flex flex-col p-6">
+<section class="gx-card flex h-full flex-col p-5">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="text-base font-medium text-text">Kesehatan Sertifikat TLS</h2>

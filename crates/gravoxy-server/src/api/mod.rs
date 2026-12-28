@@ -1,6 +1,7 @@
 //! Admin API: router, session middleware, and handlers.
 
 pub mod access_lists;
+pub mod analytics;
 pub mod audit;
 pub mod auth;
 pub mod certificates;
@@ -24,13 +25,17 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use gravoxy_core::error::{Code, Error};
+use gravoxy_core::policy::Network;
 use gravoxy_core::{StreamPortPolicy, UpstreamPolicy};
 use libsql::Connection;
 
 use crate::acme::ChallengeRegistry;
+use crate::analytics::geo::GeoResolver;
+use crate::analytics::AnalyticsSink;
 use crate::config::Config;
 use crate::proxy::log_sink::LogSink;
 use crate::proxy::stream::StreamSupervisor;
+use crate::runtime_settings::RuntimeSettings;
 use crate::snapshot_store::SnapshotStore;
 
 pub const COOKIE: &str = "gravoxy_session";
@@ -55,6 +60,10 @@ pub struct AppState {
     pub tls_cache: Arc<crate::tls_listener::CertificateCache>,
     pub challenges: ChallengeRegistry,
     pub logs: LogSink,
+    pub analytics: AnalyticsSink,
+    pub runtime_settings: Arc<RuntimeSettings>,
+    pub trusted_proxies: Arc<Vec<Network>>,
+    pub geo: Arc<GeoResolver>,
     pub streams: Arc<StreamSupervisor>,
     pub admin_addr: String,
     pub proxy_addr: String,
@@ -70,6 +79,10 @@ impl AppState {
         tls_cache: Arc<crate::tls_listener::CertificateCache>,
         challenges: ChallengeRegistry,
         logs: LogSink,
+        analytics: AnalyticsSink,
+        runtime_settings: Arc<RuntimeSettings>,
+        trusted_proxies: Arc<Vec<Network>>,
+        geo: Arc<GeoResolver>,
         streams: Arc<StreamSupervisor>,
     ) -> Self {
         Self {
@@ -92,6 +105,10 @@ impl AppState {
             tls_cache,
             challenges,
             logs,
+            analytics,
+            runtime_settings,
+            trusted_proxies,
+            geo,
             streams,
             admin_addr: config.admin_addr.to_string(),
             proxy_addr: config.proxy_addr.to_string(),
@@ -106,6 +123,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/bootstrap", get(status::bootstrap_state).post(auth::bootstrap))
         .route("/api/session", get(auth::current_session).post(auth::login).delete(auth::logout))
         .route("/api/dashboard", get(dashboard::summary))
+        .route("/api/analytics/overview", get(analytics::overview))
+        .route("/api/analytics/events", get(analytics::events))
+        .route("/api/analytics/export", get(analytics::export))
         .route("/api/proxy-hosts", get(hosts::list_hosts))
         .route("/api/access-lists", get(access_lists::list).post(access_lists::create))
         .route(

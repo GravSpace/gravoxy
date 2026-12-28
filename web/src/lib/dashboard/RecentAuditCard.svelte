@@ -15,7 +15,7 @@
   }
 </script>
 
-<aside class="gx-card flex flex-col p-6">
+<aside class="gx-card flex h-full flex-col p-5">
   <div class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
     <h2 class="text-base font-medium text-text">Aktivitas Terbaru</h2>
     <button
@@ -31,7 +31,7 @@
     <p class="py-6 text-sm text-text-muted">Belum ada catatan aktivitas terbaru.</p>
   {:else}
     <ul class="divide-y divide-hairline">
-      {#each events as ev (ev.id)}
+      {#each events.slice(0, 6) as ev (ev.id)}
         <li class="py-3.5 text-sm">
           <div class="flex items-center justify-between gap-2">
             <span class="inline-flex min-w-0 items-center gap-2 font-mono text-xs font-medium text-text">

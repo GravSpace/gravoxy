@@ -23,6 +23,7 @@
   import HostFormModal from './HostFormModal.svelte';
   import HostRevisionReview from './HostRevisionReview.svelte';
   import HostServingSection from './HostServingSection.svelte';
+  import HostSummaryBento from './HostSummaryBento.svelte';
   import StreamFormModal from './StreamFormModal.svelte';
   import { emptyHostDraft, emptyStreamDraft, toHostDraft } from './host-utils';
 
@@ -176,7 +177,17 @@
     {/snippet}
   </PageHeader>
 
-  <div class="flex flex-wrap items-center justify-between gap-3">
+  <HostSummaryBento
+    {serving}
+    {servingStreams}
+    draftCount={drafts.length}
+    streamDraftCount={streamDrafts.length}
+    {dirty}
+    {tab}
+    onSelectTab={(next) => (tab = next)}
+  />
+
+  <div class="gx-bento-tile flex-row flex-wrap items-center justify-between gap-3 py-3">
     <Tabs bind:value={tab}>
       <TabsList aria-label="Filter tipe host">
         {#each [['all', 'Semua'], ['proxy', 'Proxy'], ['load_balance', 'Load Balance'], ['redirect', 'Redirect'], ['not_found', '404'], ['streams', 'Streams']] as const as [id, label] (id)}

@@ -93,11 +93,11 @@ async fn run_tcp_stream(
     let listener = match TcpListener::bind(bind_addr).await {
         Ok(l) => l,
         Err(err) => {
-            logs.record("proxy", "error", &format!("stream tcp :{} bind failed: {err}", route.listen_port));
+            logs.record("stream", "error", &format!("stream tcp :{} bind failed: {err}", route.listen_port));
             return;
         }
     };
-    logs.record("proxy", "info", &format!("stream tcp listening on :{}", route.listen_port));
+    logs.record("stream", "info", &format!("stream tcp listening on :{}", route.listen_port));
 
     loop {
         tokio::select! {
@@ -111,7 +111,7 @@ async fn run_tcp_stream(
                         .await
                         .is_err()
                     {
-                        logs.record("proxy", "warn", &format!("stream tcp :{} upstream denied", route.listen_port));
+                        logs.record("stream", "warn", &format!("stream tcp :{} upstream denied", route.listen_port));
                         return;
                     }
                     let target = format!("{}:{}", route.upstream_host, route.upstream_port);
@@ -142,7 +142,7 @@ async fn run_udp_stream(
 ) {
     let bind_addr: SocketAddr = ([0, 0, 0, 0], route.listen_port).into();
     let Ok(sock) = UdpSocket::bind(bind_addr).await else {
-        logs.record("proxy", "error", &format!("stream udp :{} bind failed", route.listen_port));
+        logs.record("stream", "error", &format!("stream udp :{} bind failed", route.listen_port));
         return;
     };
     let sock = Arc::new(sock);

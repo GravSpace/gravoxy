@@ -10,12 +10,15 @@ use anyhow::{Context, Result};
 use tracing_subscriber::EnvFilter;
 
 mod acme;
+mod analytics;
 mod api;
 mod auth;
 mod bootstrap;
 mod config;
 mod db;
 mod proxy;
+mod runtime_settings;
+mod seed;
 mod snapshot_store;
 mod store;
 mod tls;
@@ -60,7 +63,36 @@ async fn main() -> Result<()> {
 
     let tls_cache = Arc::new(tls_listener::CertificateCache::default());
     let challenges = acme::ChallengeRegistry::default();
+    let geo = Arc::new(analytics::geo::GeoResolver::open(
+        config.geoip_city_path.as_deref(),
+        config.geoip_asn_path.as_deref(),
+    ));
+    let seed_cli = std::env::args().any(|arg| arg == "--seed-demo");
+    if seed_cli {
+        let report = seed::seed_demo(&conn, &geo, None).await?;
+        tracing::info!(
+            access_events = report.access_events,
+            audit_events = report.audit_events,
+            access_lists = report.access_lists,
+            "demo seed completed"
+        );
+        return Ok(());
+    }
     let logs = proxy::log_sink::LogSink::with_dir(config.logs_dir());
+    let initial_settings = store::settings::load_settings(&conn).await.unwrap_or_default();
+    let runtime_settings = Arc::new(runtime_settings::RuntimeSettings::from_settings(&initial_settings));
+    let trusted_proxies = Arc::new(config.trusted_proxies.clone());
+    if std::env::var("GRAVOXY_SEED_DEMO").as_deref() == Ok("1") {
+        let report = seed::seed_demo(&conn, &geo, Some(&logs)).await?;
+        tracing::info!(
+            access_events = report.access_events,
+            audit_events = report.audit_events,
+            access_lists = report.access_lists,
+            logs = report.logs,
+            "demo seed applied on startup"
+        );
+    }
+    let analytics = analytics::AnalyticsSink::spawn(conn.clone(), Arc::clone(&runtime_settings));
     let streams = Arc::new(proxy::stream::StreamSupervisor::default());
     let lb = Arc::new(proxy::load_balancer::LbRuntime::default());
 
@@ -87,6 +119,10 @@ async fn main() -> Result<()> {
         Arc::clone(&tls_cache),
         challenges.clone(),
         logs.clone(),
+        analytics.clone(),
+        Arc::clone(&runtime_settings),
+        Arc::clone(&trusted_proxies),
+        Arc::clone(&geo),
         Arc::clone(&streams),
     );
     let admin = api::router(state);
@@ -122,6 +158,10 @@ async fn main() -> Result<()> {
         challenges,
         lb,
         logs,
+        analytics,
+        runtime_settings,
+        trusted_proxies,
+        geo,
     };
     let proxy_handle = tokio::spawn(proxy::serve(config.proxy_addr, proxy_state, shutdown_rx));
 

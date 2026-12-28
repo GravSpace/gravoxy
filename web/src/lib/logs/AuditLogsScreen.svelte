@@ -4,6 +4,7 @@
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { AuditEvent, RevisionDetail, RevisionSummary, UserRole } from '../types';
+  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -38,6 +39,9 @@
   let rollbackId = $state<string | null>(null);
 
   const readOnly = $derived(role === 'viewer');
+  const okCount = $derived(events.filter((e) => e.outcome === 'ok' || e.outcome === 'success').length);
+  const deniedCount = $derived(events.filter((e) => e.outcome === 'denied').length);
+  const errorCount = $derived(events.filter((e) => e.outcome === 'error').length);
 
   async function load() {
     loading = true;
@@ -102,6 +106,13 @@
   </PageHeader>
 
   <InlineError messages={error ? [error] : []} />
+
+  <div class="gx-bento">
+    <BentoStatTile label="Event OK" value={okCount} meta="Berhasil tervalidasi" icon="check" tone="success" onclick={() => { outcomeFilter = 'ok'; void load(); }} active={outcomeFilter === 'ok'} />
+    <BentoStatTile label="Ditolak" value={deniedCount} meta="Akses denied" icon="lock" tone={deniedCount > 0 ? 'warning' : 'default'} onclick={() => { outcomeFilter = 'denied'; void load(); }} active={outcomeFilter === 'denied'} />
+    <BentoStatTile label="Error" value={errorCount} meta="Gagal eksekusi" icon="close" tone={errorCount > 0 ? 'danger' : 'default'} onclick={() => { outcomeFilter = 'error'; void load(); }} active={outcomeFilter === 'error'} />
+    <BentoStatTile label="Revisi tersimpan" value={revisions.length} meta={servingRevision ? `Aktif ${servingRevision.slice(0, 8)}` : 'Belum aktif'} icon="layer" tone="accent" onclick={() => (tab = 'revisions')} active={tab === 'revisions'} />
+  </div>
 
   <Tabs value={tab} onValueChange={(v) => (tab = v as 'audit' | 'revisions')}>
     <TabsList>

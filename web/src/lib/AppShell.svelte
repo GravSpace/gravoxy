@@ -47,6 +47,7 @@
 
   const screenLabels: Record<Screen, { group: string; title: string }> = {
     dashboard: { group: 'Trafik & rute', title: 'Dashboard' },
+    analytics: { group: 'Observabilitas', title: 'Analytics' },
     hosts: { group: 'Trafik & rute', title: 'Hosts & Streams' },
     'access-lists': { group: 'Keamanan', title: 'Access Lists' },
     certificates: { group: 'Keamanan', title: 'Certificates' },

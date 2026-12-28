@@ -2,6 +2,7 @@
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { UserRole, UserView } from '../types';
+  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
@@ -26,6 +27,10 @@
   let deleteTarget = $state<UserView | null>(null);
 
   const isAdmin = $derived(role === 'admin');
+  const adminCount = $derived(users.filter((u) => u.role === 'admin').length);
+  const operatorCount = $derived(users.filter((u) => u.role === 'operator').length);
+  const viewerCount = $derived(users.filter((u) => u.role === 'viewer').length);
+  const disabledCount = $derived(users.filter((u) => u.disabled).length);
 
   async function load() {
     if (!isAdmin) {
@@ -94,6 +99,13 @@
       <p class="mt-1 text-sm text-text-muted">Hanya pengguna dengan peran Admin yang dapat mengelola akun.</p>
     </section>
   {:else}
+    <div class="gx-bento">
+      <BentoStatTile label="Admin" value={adminCount} meta="Akses penuh" icon="shield" tone="accent" />
+      <BentoStatTile label="Operator" value={operatorCount} meta="Kelola host & TLS" icon="users" />
+      <BentoStatTile label="Viewer" value={viewerCount} meta="Read-only" icon="eye" />
+      <BentoStatTile label="Nonaktif" value={disabledCount} meta="Sesi dicabut" icon="lock" tone={disabledCount > 0 ? 'warning' : 'default'} />
+    </div>
+
     <section class="gx-card overflow-hidden">
       <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
         <div class="flex items-center gap-2">

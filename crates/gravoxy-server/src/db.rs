@@ -1,10 +1,10 @@
-//! Database schema and idempotent migrations (v1 -> v3).
+//! Database schema and idempotent migrations (v1 -> v4).
 
 use anyhow::{Context, Result};
 use gravoxy_core::ids::UserId;
 use libsql::Connection;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Create every table and index, migrating v1 tables cleanly on existing installations.
 pub async fn migrate(conn: &Connection) -> Result<()> {
@@ -143,6 +143,10 @@ pub async fn migrate(conn: &Connection) -> Result<()> {
     ensure_column(conn, "certificates", "renewal_failures", "INTEGER NOT NULL DEFAULT 0").await?;
     ensure_column(conn, "certificates", "next_attempt_at", "TEXT").await?;
 
+    conn.execute_batch(crate::analytics::schema::ACCESS_EVENTS_DDL)
+        .await
+        .context("apply analytics schema")?;
+
     migrate_legacy_admin(conn).await?;
 
     conn.execute(&format!("PRAGMA user_version = {SCHEMA_VERSION}"), ())
@@ -243,6 +247,7 @@ mod tests {
             names.push(row.get::<String>(0).unwrap());
         }
         for expected in [
+            "access_events",
             "access_lists",
             "active_revision",
             "admins",

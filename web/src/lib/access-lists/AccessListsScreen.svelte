@@ -2,6 +2,7 @@
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { AccessListView, UserRole } from '../types';
+  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
   import Icons from '../ui/Icons.svelte';
@@ -24,6 +25,9 @@
   let deleteTarget = $state<AccessListView | null>(null);
 
   const readOnly = $derived(role === 'viewer');
+  const totalIpRules = $derived(items.reduce((sum, item) => sum + item.clients.length, 0));
+  const totalAuthUsers = $derived(items.reduce((sum, item) => sum + item.auth_usernames.length, 0));
+  const satisfyAnyCount = $derived(items.filter((item) => item.satisfy_any).length);
 
   async function load() {
     loading = true;
@@ -92,6 +96,13 @@
   </PageHeader>
 
   <InlineError messages={error ? [error] : []} />
+
+  <div class="gx-bento">
+    <BentoStatTile label="Total daftar" value={items.length} meta="Kebijakan ACL tersimpan" icon="lock" tone="accent" />
+    <BentoStatTile label="Aturan IP/CIDR" value={totalIpRules} meta="Allow / Deny rule" icon="global" />
+    <BentoStatTile label="Akun Basic Auth" value={totalAuthUsers} meta="Hash Argon2id" icon="user" />
+    <BentoStatTile label="Mode evaluasi" value="{satisfyAnyCount} Any" meta="{items.length - satisfyAnyCount} Satisfy All" icon="shield" />
+  </div>
 
   <section class="gx-card overflow-hidden">
     <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">

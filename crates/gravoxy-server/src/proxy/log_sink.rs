@@ -125,9 +125,15 @@ impl LogSink {
 fn redact_sensitive(input: &str) -> String {
     let mut out = input.to_string();
     for needle in ["authorization=", "cookie=", "x-csrf-token=", "password="] {
-        if let Some(idx) = out.to_ascii_lowercase().find(needle) {
-            out.truncate(idx + needle.len());
-            out.push_str("[REDACTED]");
+        let mut search_from = 0;
+        while let Some(rel) = out[search_from..].to_ascii_lowercase().find(needle) {
+            let start = search_from + rel + needle.len();
+            let end = out[start..]
+                .find(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | ','))
+                .map(|off| start + off)
+                .unwrap_or(out.len());
+            out.replace_range(start..end, "[REDACTED]");
+            search_from = start + "[REDACTED]".len();
         }
     }
     out
@@ -142,11 +148,11 @@ mod tests {
     fn log_sink_should_filter_and_redact() {
         let sink = LogSink::default();
         sink.record("proxy", "info", "GET app.example.com -> 200");
-        sink.record("admin", "warn", "login failed authorization=secret123");
+        sink.record("admin", "warn", "login failed authorization=secret123 user=alice");
         let proxy_only = sink.query(Some("proxy"), None, None, 10);
         assert_eq!(proxy_only.len(), 1);
         let admin_only = sink.query(Some("admin"), None, None, 10);
-        assert!(admin_only[0].message.ends_with("[REDACTED]"));
+        assert_eq!(admin_only[0].message, "login failed authorization=[REDACTED] user=alice");
         assert!(!admin_only[0].message.contains("secret123"));
     }
 }

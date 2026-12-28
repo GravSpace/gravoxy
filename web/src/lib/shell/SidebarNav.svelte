@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Screen, StatusBody, UserRole } from '../types';
   import type { IconName } from '../ui/iconsax-paths';
+  import BrandMark from '../ui/BrandMark.svelte';
   import Icons from '../ui/Icons.svelte';
 
   interface Props {
@@ -43,6 +44,7 @@
     {
       label: 'Observabilitas',
       items: [
+        { id: 'analytics', label: 'Analytics', icon: 'activity' },
         { id: 'audit', label: 'Audit Logs', icon: 'audit' },
         { id: 'logs', label: 'Logs', icon: 'terminal' },
       ],
@@ -73,12 +75,7 @@
       onclick={() => onNavigate('dashboard')}
       class="inline-flex min-h-11 items-center gap-2.5 rounded-control px-1 text-left transition-opacity hover:opacity-85"
     >
-      <span
-        aria-hidden="true"
-        class="inline-flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-cta text-xs font-semibold text-cta-text"
-      >
-        G
-      </span>
+      <BrandMark size={28} />
       <span class="flex flex-col">
         <span class="text-sm font-semibold leading-none tracking-tight text-text">Gravoxy</span>
         <span class="mt-0.5 text-[11px] leading-none text-text-muted">Control Plane</span>

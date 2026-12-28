@@ -9,6 +9,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use gravoxy_core::policy::Network;
 use gravoxy_core::{StreamPortPolicy, UpstreamPolicy};
 
 /// Everything the process needs to start.
@@ -24,6 +25,12 @@ pub struct Config {
     pub upstream_policy: UpstreamPolicy,
     /// Operator-owned stream listener port allowlist.
     pub stream_ports: StreamPortPolicy,
+    /// Operator-owned reverse-proxy CIDRs allowed to supply forwarding IP headers (SEC-04).
+    pub trusted_proxies: Vec<Network>,
+    /// Optional path to a local GeoLite2-City `.mmdb` database.
+    pub geoip_city_path: Option<PathBuf>,
+    /// Optional path to a local GeoLite2-ASN `.mmdb` database.
+    pub geoip_asn_path: Option<PathBuf>,
     /// Allowed browser origins, used for the Origin check on mutations.
     pub allowed_origins: Vec<String>,
     /// True when `GRAVOXY_ALLOWED_ORIGINS` was explicitly provided by the operator.
@@ -74,12 +81,31 @@ impl Config {
             .context("stream port policy")?
             .deny_ports(&[admin_addr.port(), proxy_addr.port()]);
 
+        let trusted_proxies = env_list("GRAVOXY_TRUSTED_PROXIES")
+            .unwrap_or_default()
+            .iter()
+            .map(|raw| Network::parse(raw))
+            .collect::<Result<Vec<_>, _>>()
+            .context("GRAVOXY_TRUSTED_PROXIES")?;
+
+        let geoip_city_path = resolve_mmdb_path(
+            &["GRAVOXY_GEOIP_CITY_DB", "GRAVOXY_GEOIP_DB"],
+            data_dir.join("geoip").join("GeoLite2-City.mmdb"),
+        );
+        let geoip_asn_path = resolve_mmdb_path(
+            &["GRAVOXY_GEOIP_ASN_DB"],
+            data_dir.join("geoip").join("GeoLite2-ASN.mmdb"),
+        );
+
         let config = Self {
             data_dir,
             admin_addr,
             proxy_addr,
             upstream_policy,
             stream_ports,
+            trusted_proxies,
+            geoip_city_path,
+            geoip_asn_path,
             allowed_origins,
             explicit_allowed_origins,
         };
@@ -158,6 +184,18 @@ fn parse_addr(var: &str, default: &str) -> Result<SocketAddr> {
         .with_context(|| format!("{var} must be an address like 127.0.0.1:8787, got {raw}"))
 }
 
+fn resolve_mmdb_path(env_vars: &[&str], default_path: PathBuf) -> Option<PathBuf> {
+    for var in env_vars {
+        if let Ok(raw) = std::env::var(var) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    default_path.exists().then_some(default_path)
+}
+
 fn env_list(var: &str) -> Option<Vec<String>> {
     std::env::var(var).ok().map(|raw| {
         raw.split(',')
@@ -213,6 +251,9 @@ mod tests {
             proxy_addr: "0.0.0.0:8088".parse().unwrap(),
             upstream_policy: UpstreamPolicy::new(&["10.0.0.0/8".to_string()], &[80]).unwrap(),
             stream_ports: StreamPortPolicy::default(),
+            trusted_proxies: Vec::new(),
+            geoip_city_path: None,
+            geoip_asn_path: None,
             allowed_origins: Vec::new(),
             explicit_allowed_origins: false,
         };

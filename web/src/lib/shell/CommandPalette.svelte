@@ -37,6 +37,7 @@
 
   const navTargets: readonly { id: Screen; label: string; icon: IconName; adminOnly?: boolean }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+    { id: 'analytics', label: 'Analytics Trafik', icon: 'activity' },
     { id: 'hosts', label: 'Hosts & Streams', icon: 'hosts' },
     { id: 'access-lists', label: 'Access Lists', icon: 'lock' },
     { id: 'certificates', label: 'Certificates', icon: 'shield' },

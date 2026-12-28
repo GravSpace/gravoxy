@@ -13,6 +13,7 @@ export type ErrorCode =
 
 export type Screen =
   | 'dashboard'
+  | 'analytics'
   | 'hosts'
   | 'access-lists'
   | 'certificates'
@@ -224,6 +225,7 @@ export interface DashboardSummary {
   };
   expiring_certificates: { id: string; label: string; not_after: string; provider: string }[];
   recent_audit: AuditEvent[];
+  traffic_24h?: import('./analytics/types').DashboardTrafficSummary | null;
 }
 
 export interface AppSettings {
@@ -234,6 +236,7 @@ export interface AppSettings {
   default_unknown_host: 'not_found' | 'unavailable' | 'redirect';
   default_redirect_url: string;
   access_log_enabled: boolean;
+  anonymize_ip: boolean;
   log_retention_days: number;
   default_theme: ThemePreference;
 }
@@ -242,6 +245,9 @@ export interface EnvPolicySummary {
   upstream_networks: string[];
   upstream_ports: number[];
   stream_ports: string[];
+  trusted_proxies: string[];
+  geo_city_loaded: boolean;
+  geo_asn_loaded: boolean;
   admin_addr: string;
   proxy_addr: string;
 }

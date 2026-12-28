@@ -17,6 +17,9 @@ struct EnvPolicySummary {
     upstream_networks: Vec<String>,
     upstream_ports: Vec<u16>,
     stream_ports: Vec<String>,
+    trusted_proxies: Vec<String>,
+    geo_city_loaded: bool,
+    geo_asn_loaded: bool,
     admin_addr: String,
     proxy_addr: String,
 }
@@ -33,6 +36,9 @@ pub async fn get(State(state): State<AppState>, headers: HeaderMap) -> Response 
         upstream_networks: state.policy.allowed_networks(),
         upstream_ports: state.policy.allowed_ports().to_vec(),
         stream_ports: state.stream_ports.allowed_ranges(),
+        trusted_proxies: state.trusted_proxies.iter().map(|n| n.as_cidr()).collect(),
+        geo_city_loaded: state.geo.has_city(),
+        geo_asn_loaded: state.geo.has_asn(),
         admin_addr: state.admin_addr.clone(),
         proxy_addr: state.proxy_addr.clone(),
     };
@@ -67,7 +73,10 @@ pub async fn update(
     )
     .await
     {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "settings": body }))).into_response(),
+        Ok(()) => {
+            state.runtime_settings.apply(&body);
+            (StatusCode::OK, Json(serde_json::json!({ "settings": body }))).into_response()
+        }
         Err(err) => correlated(err, &auth.correlation).into_response(),
     }
 }

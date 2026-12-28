@@ -2,6 +2,7 @@
   import { Input } from '@ui-sdk/svelte/input';
   import * as api from '../api';
   import type { RuntimeLogEntry } from '../types';
+  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
@@ -58,6 +59,11 @@
     if (lvl === 'warn') return 'warning';
     return 'neutral';
   }
+
+  const proxyCount = $derived(logs.filter((l) => l.stream === 'proxy').length);
+  const streamCount = $derived(logs.filter((l) => l.stream === 'stream').length);
+  const acmeCount = $derived(logs.filter((l) => l.stream === 'acme').length);
+  const alertCount = $derived(logs.filter((l) => l.level === 'warn' || l.level === 'error').length);
 </script>
 
 <section class="gx-enter space-y-6">
@@ -74,6 +80,13 @@
   </PageHeader>
 
   <InlineError messages={error ? [error] : []} />
+
+  <div class="gx-bento">
+    <BentoStatTile label="Stream Proxy" value={proxyCount} meta="HTTP / HTTPS / WS" icon="hosts" active={stream === 'proxy'} onclick={() => { stream = stream === 'proxy' ? '' : 'proxy'; void load(); }} />
+    <BentoStatTile label="Stream L4" value={streamCount} meta="TCP / UDP" icon="global" active={stream === 'stream'} onclick={() => { stream = stream === 'stream' ? '' : 'stream'; void load(); }} />
+    <BentoStatTile label="ACME & TLS" value={acmeCount} meta="Challenge & renew" icon="shield" active={stream === 'acme'} onclick={() => { stream = stream === 'acme' ? '' : 'acme'; void load(); }} />
+    <BentoStatTile label="Warn & Error" value={alertCount} meta="Klik untuk filter warn" icon="terminal" tone={alertCount > 0 ? 'warning' : 'default'} active={level === 'warn'} onclick={() => { level = level === 'warn' ? '' : 'warn'; void load(); }} />
+  </div>
 
   <section class="gx-card overflow-hidden">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-4">

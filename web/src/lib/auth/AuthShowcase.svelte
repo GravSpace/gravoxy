@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrandMark from '../ui/BrandMark.svelte';
   import Icons from '../ui/Icons.svelte';
 
   const previewRows = [
@@ -29,12 +30,7 @@
 >
   <div class="flex items-center justify-between gap-4">
     <div class="flex items-center gap-3">
-      <span
-        aria-hidden="true"
-        class="inline-flex size-8 items-center justify-center rounded-[8px] bg-cta text-xs font-semibold text-cta-text"
-      >
-        G
-      </span>
+      <BrandMark size={32} />
       <div>
         <p class="text-base font-semibold leading-none tracking-tight text-text">Gravoxy</p>
         <p class="mt-1 text-xs leading-none text-text-muted">Edge Proxy Control Plane</p>
@@ -76,18 +72,22 @@
         {/each}
       </div>
 
-      <div class="grid grid-cols-3 divide-x divide-hairline border-t border-hairline text-xs">
-        <div class="px-4 py-3">
+      <div class="grid grid-cols-2 gap-3 border-t border-hairline p-4 text-xs sm:grid-cols-4">
+        <div class="gx-inset p-3">
           <p class="text-text-muted">Proxy & LB</p>
           <p class="mt-1 font-medium text-text">HTTP · WS · L4</p>
         </div>
-        <div class="px-4 py-3">
+        <div class="gx-inset p-3">
           <p class="text-text-muted">Sertifikat</p>
           <p class="mt-1 font-medium text-text">ACME · Origin CA</p>
         </div>
-        <div class="px-4 py-3">
+        <div class="gx-inset p-3">
           <p class="text-text-muted">Proteksi</p>
           <p class="mt-1 font-medium text-text">CIDR · Basic Auth</p>
+        </div>
+        <div class="gx-inset p-3">
+          <p class="text-text-muted">Analitik</p>
+          <p class="mt-1 font-medium text-accent">GeoIP · Agent</p>
         </div>
       </div>
     </div>

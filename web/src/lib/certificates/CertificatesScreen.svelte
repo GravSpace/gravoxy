@@ -2,6 +2,7 @@
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
   import type { CertificateView, CredentialView, UserRole } from '../types';
+  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
   import Icons from '../ui/Icons.svelte';
@@ -29,6 +30,11 @@
   let revokeTarget = $state<CertificateView | null>(null);
 
   const readOnly = $derived(role === 'viewer');
+  const activeCerts = $derived(certs.filter((c) => !c.revoked));
+  const autoRenewCount = $derived(activeCerts.filter((c) => c.auto_renew).length);
+  const expiringSoonCount = $derived(
+    activeCerts.filter((c) => Date.parse(c.not_after) - Date.now() <= 30 * 86_400_000).length,
+  );
 
   async function load() {
     loading = true;
@@ -95,6 +101,13 @@
   </PageHeader>
 
   <InlineError messages={error ? [error] : []} />
+
+  <div class="gx-bento">
+    <BentoStatTile label="Sertifikat aktif" value={activeCerts.length} meta="{certs.length - activeCerts.length} dicabut" icon="shield" tone="accent" />
+    <BentoStatTile label="Kedaluwarsa < 30h" value={expiringSoonCount} meta="Perlu pemantauan" icon="activity" tone={expiringSoonCount > 0 ? 'warning' : 'success'} />
+    <BentoStatTile label="Auto-renew" value={autoRenewCount} meta="ACME otomatis" icon="refresh" />
+    <BentoStatTile label="Kredensial DNS" value={credentials.length} meta="Cloudflare token/key" icon="key" onclick={readOnly ? undefined : () => (credsOpen = true)} />
+  </div>
 
   <section class="gx-card overflow-hidden">
     <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">

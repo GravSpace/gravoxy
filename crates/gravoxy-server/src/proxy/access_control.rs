@@ -10,14 +10,17 @@ use hyper::header::{HeaderMap, AUTHORIZATION};
 use crate::auth::{constant_time_eq, verify_password};
 
 /// Decision from checking a request against a host's Access List.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccessVerdict {
-    /// Request is allowed; boolean indicates whether to strip `Authorization`.
-    Allow { strip_auth: bool },
+    /// Request is allowed; includes whether to strip `Authorization` and matched username.
+    Allow {
+        strip_auth: bool,
+        auth_user: Option<String>,
+    },
     /// Client IP is denied (403).
-    Forbidden,
+    Forbidden { attempted_user: Option<String> },
     /// HTTP Basic Auth missing or invalid (401 + WWW-Authenticate).
-    Unauthorized,
+    Unauthorized { attempted_user: Option<String> },
 }
 
 /// Evaluate `peer_ip` and request `headers` against `acl`.
@@ -28,67 +31,89 @@ pub fn evaluate_access(acl: &AccessList, peer_ip: IpAddr, headers: &HeaderMap) -
     if !has_ip && !has_auth {
         return AccessVerdict::Allow {
             strip_auth: !acl.pass_auth,
+            auth_user: None,
         };
     }
 
     let ip_allowed = evaluate_ip(peer_ip, &acl.clients).unwrap_or(false);
-    let auth_allowed = verify_basic_header(headers, &acl.auth_users);
+    let (auth_user, attempted_user) = verify_basic_header(headers, &acl.auth_users);
+    let auth_allowed = auth_user.is_some();
     let strip_auth = !acl.pass_auth;
 
     match (has_ip, has_auth, acl.satisfy_any) {
         (true, false, _) => {
             if ip_allowed {
-                AccessVerdict::Allow { strip_auth }
+                AccessVerdict::Allow {
+                    strip_auth,
+                    auth_user: None,
+                }
             } else {
-                AccessVerdict::Forbidden
+                AccessVerdict::Forbidden { attempted_user }
             }
         }
         (false, true, _) => {
             if auth_allowed {
-                AccessVerdict::Allow { strip_auth }
+                AccessVerdict::Allow {
+                    strip_auth,
+                    auth_user,
+                }
             } else {
-                AccessVerdict::Unauthorized
+                AccessVerdict::Unauthorized { attempted_user }
             }
         }
         (true, true, true) => {
             if ip_allowed || auth_allowed {
-                AccessVerdict::Allow { strip_auth }
+                AccessVerdict::Allow {
+                    strip_auth,
+                    auth_user,
+                }
             } else {
-                AccessVerdict::Unauthorized
+                AccessVerdict::Unauthorized { attempted_user }
             }
         }
         (true, true, false) => {
             if !ip_allowed {
-                AccessVerdict::Forbidden
+                AccessVerdict::Forbidden { attempted_user }
             } else if !auth_allowed {
-                AccessVerdict::Unauthorized
+                AccessVerdict::Unauthorized { attempted_user }
             } else {
-                AccessVerdict::Allow { strip_auth }
+                AccessVerdict::Allow {
+                    strip_auth,
+                    auth_user,
+                }
             }
         }
-        (false, false, _) => AccessVerdict::Allow { strip_auth },
+        (false, false, _) => AccessVerdict::Allow {
+            strip_auth,
+            auth_user: None,
+        },
     }
 }
 
-fn verify_basic_header(headers: &HeaderMap, users: &[AccessAuthUser]) -> bool {
+fn verify_basic_header(headers: &HeaderMap, users: &[AccessAuthUser]) -> (Option<String>, Option<String>) {
     let Some(raw) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
-        return false;
+        return (None, None);
     };
     let Some(encoded) = raw.strip_prefix("Basic ") else {
-        return false;
+        return (None, None);
     };
     let Ok(decoded) = B64.decode(encoded.trim()) else {
-        return false;
+        return (None, None);
     };
     let Ok(creds) = std::str::from_utf8(&decoded) else {
-        return false;
+        return (None, None);
     };
     let Some((user, pass)) = creds.split_once(':') else {
-        return false;
+        return (None, None);
     };
-    users
+    let matched = users
         .iter()
-        .any(|entry| constant_time_eq(&entry.username, user) && verify_password(pass, &entry.password_hash))
+        .any(|entry| constant_time_eq(&entry.username, user) && verify_password(pass, &entry.password_hash));
+    if matched {
+        (Some(user.to_string()), Some(user.to_string()))
+    } else {
+        (None, Some(user.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -120,11 +145,15 @@ mod tests {
         let empty = HeaderMap::new();
         assert_eq!(
             evaluate_access(&acl, "192.168.1.5".parse().unwrap(), &empty),
-            AccessVerdict::Forbidden
+            AccessVerdict::Forbidden {
+                attempted_user: None
+            }
         );
         assert_eq!(
             evaluate_access(&acl, "10.0.0.5".parse().unwrap(), &empty),
-            AccessVerdict::Unauthorized
+            AccessVerdict::Unauthorized {
+                attempted_user: None
+            }
         );
 
         let mut good = HeaderMap::new();
@@ -132,7 +161,10 @@ mod tests {
         good.insert(AUTHORIZATION, HeaderValue::from_str(&format!("Basic {token}")).unwrap());
         assert_eq!(
             evaluate_access(&acl, "10.0.0.5".parse().unwrap(), &good),
-            AccessVerdict::Allow { strip_auth: true }
+            AccessVerdict::Allow {
+                strip_auth: true,
+                auth_user: Some("alice".to_string()),
+            }
         );
     }
 }

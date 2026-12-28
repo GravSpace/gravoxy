@@ -4,6 +4,7 @@
   import AppShell from './lib/AppShell.svelte';
   import LoginScreen from './lib/LoginScreen.svelte';
   import AccessListsScreen from './lib/access-lists/AccessListsScreen.svelte';
+  import AnalyticsScreen from './lib/analytics/AnalyticsScreen.svelte';
   import CertificatesScreen from './lib/certificates/CertificatesScreen.svelte';
   import DashboardScreen from './lib/dashboard/DashboardScreen.svelte';
   import HostsScreen from './lib/hosts/HostsScreen.svelte';
@@ -18,6 +19,7 @@
 
   const SCREENS: readonly Screen[] = [
     'dashboard',
+    'analytics',
     'hosts',
     'access-lists',
     'certificates',
@@ -144,6 +146,8 @@
 
       {#if screen === 'dashboard'}
         <DashboardScreen {status} onNavigate={navigate} />
+      {:else if screen === 'analytics'}
+        <AnalyticsScreen />
       {:else if screen === 'hosts'}
         <HostsScreen {status} role={session.role} onRevisionChanged={refreshStatus} />
       {:else if screen === 'access-lists'}

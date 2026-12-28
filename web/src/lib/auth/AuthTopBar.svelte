@@ -5,6 +5,7 @@
     SegmentedControlItem,
   } from '@ui-sdk/svelte/segmented-control';
   import type { ThemePreference } from '../types';
+  import BrandMark from '../ui/BrandMark.svelte';
   import Icons from '../ui/Icons.svelte';
 
   interface Props {
@@ -23,12 +24,7 @@
 
 <div class="flex flex-wrap items-center justify-between gap-3">
   <div class="flex items-center gap-2.5 lg:invisible">
-    <span
-      aria-hidden="true"
-      class="inline-flex size-8 items-center justify-center rounded-[8px] bg-cta text-xs font-semibold text-cta-text"
-    >
-      G
-    </span>
+    <BrandMark size={32} />
     <span class="text-base font-semibold tracking-tight text-text">Gravoxy</span>
   </div>
 

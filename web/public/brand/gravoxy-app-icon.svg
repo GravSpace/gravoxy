@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Gravoxy</title>
+  <rect width="256" height="256" rx="56" fill="#0c0d10"/>
+  <g transform="translate(24.0,25.6) scale(0.8)">
+    <path d="M 197.88,60.12 A 96.00,96.00 0 1 0 217.27,168.00 L 163.23,168.00 A 52.00,52.00 0 1 1 166.77,91.23 Z" fill="#eef0f4"/>
+    <path d="M 144.00,108.00 L 226.00,108.00 L 226.00,144.00 L 108.00,144.00 Z" fill="#2dd4bf"/>
+  </g>
+</svg>
