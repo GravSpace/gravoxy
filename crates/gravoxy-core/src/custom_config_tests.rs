@@ -91,3 +91,86 @@ fn parse_should_handle_comments_and_empty_input() {
     assert!(parsed.root.request_headers_set.is_empty());
     assert!(parsed.locations.is_empty());
 }
+
+#[test]
+fn parse_should_support_extended_nginx_equivalent_directives() {
+    let raw = r#"
+proxy_set_header X-Drop "";
+proxy_set_header X-Meta "$remote_addr:$remote_port $request_method $uri";
+add_header X-Always "yes" always;
+add_header X-Normal "yes";
+proxy_hide_header X-Powered-By;
+server_tokens off;
+client_body_timeout 20s;
+proxy_pass_request_headers off;
+proxy_pass_request_body off;
+allow_methods GET HEAD OPTIONS;
+proxy_method GET;
+try_files $uri $uri/ /index.html;
+default_type application/json;
+proxy_intercept_errors on;
+proxy_next_upstream_tries 2;
+
+location = /health {
+    return 200 "ok";
+}
+
+location /old {
+    rewrite /old /new permanent;
+}
+
+location /temp {
+    rewrite /temp /v2 redirect;
+}
+"#;
+    let parsed = parse_custom_config(raw).unwrap();
+    assert_eq!(parsed.root.request_headers_set[0], ("x-drop".to_string(), String::new()));
+    assert_eq!(parsed.root.response_headers_always, vec!["x-always".to_string()]);
+    assert_eq!(parsed.root.remove_headers, vec!["x-powered-by".to_string()]);
+    assert_eq!(parsed.root.server_tokens, Some(false));
+    assert_eq!(parsed.root.client_body_timeout_secs, Some(20));
+    assert_eq!(parsed.root.pass_request_headers, Some(false));
+    assert_eq!(parsed.root.pass_request_body, Some(false));
+    assert_eq!(parsed.root.allow_methods, vec!["GET", "HEAD", "OPTIONS"]);
+    assert_eq!(parsed.root.proxy_method.as_deref(), Some("GET"));
+    assert_eq!(parsed.root.try_files_fallback.as_deref(), Some("/index.html"));
+    assert_eq!(parsed.root.default_type.as_deref(), Some("application/json"));
+    assert_eq!(parsed.root.intercept_errors, Some(true));
+    assert_eq!(parsed.root.next_upstream_tries, Some(2));
+
+    // Exact match beats prefix match.
+    let health = parsed.resolve_for_path("/health");
+    assert_eq!(health.return_rule, Some(InlineReturn { status: 200, value: Some("ok".to_string()) }));
+    assert!(parsed.resolve_for_path("/health/sub").return_rule.is_none());
+
+    assert_eq!(parsed.resolve_for_path("/old/x").rewrite.unwrap().flag, RewriteFlag::Permanent);
+    assert_eq!(parsed.resolve_for_path("/temp/x").rewrite.unwrap().flag, RewriteFlag::Redirect);
+}
+
+#[test]
+fn parse_should_reject_invalid_extended_directives() {
+    assert!(parse_custom_config("add_header X-Empty \"\";").is_err());
+    assert!(parse_custom_config("proxy_set_header Host \"\";").is_err());
+    assert!(parse_custom_config("return 204 \"body\";").is_err());
+    assert!(parse_custom_config("return 301 //evil.com;").is_err());
+    assert!(parse_custom_config("return 418 teapot;").is_err());
+    assert!(parse_custom_config("allow_methods TRACE;").is_err());
+    assert!(parse_custom_config("proxy_method CONNECT;").is_err());
+    assert!(parse_custom_config("try_files /etc/passwd /index.html;").is_err());
+    assert!(parse_custom_config("try_files $uri /../secret;").is_err());
+    assert!(parse_custom_config("rewrite /a /b last;").is_err());
+    assert!(parse_custom_config("proxy_next_upstream_tries 9;").is_err());
+    assert!(parse_custom_config("server_tokens maybe;").is_err());
+    assert!(parse_custom_config("default_type notamime;").is_err());
+    assert!(parse_custom_config("client_body_timeout 999s;").is_err());
+}
+
+#[test]
+fn deserialize_legacy_directive_scope_should_default_new_fields() {
+    let legacy = r#"{"root":{"request_headers_set":[],"response_headers_add":[],"remove_headers":[],"max_body_bytes":null,"connect_timeout_secs":null,"read_timeout_secs":null,"send_timeout_secs":null,"ip_rules":[],"rewrite":null,"redirect":null},"locations":[]}"#;
+    let parsed: CustomDirectives = serde_json::from_str(legacy).unwrap();
+    assert!(parsed.root.response_headers_always.is_empty());
+    assert!(parsed.root.allow_methods.is_empty());
+    assert_eq!(parsed.root.server_tokens, None);
+    assert_eq!(parsed.root.return_rule, None);
+}

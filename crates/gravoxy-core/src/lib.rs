@@ -23,7 +23,10 @@ pub mod upstream;
 
 pub use access_list::{evaluate_ip, AccessAuthUser, AccessList, IpAction, IpRule};
 pub use cert::Certificate;
-pub use custom_config::{parse_custom_config, CustomDirectives, DirectiveScope, LocationBlock};
+pub use custom_config::{
+    parse_custom_config, CustomDirectives, DirectiveScope, InlineRedirect, InlineReturn,
+    LocationBlock, RateLimitRule, RewriteFlag, RewriteRule,
+};
 pub use diff::{diff_payloads, RevisionDiff};
 pub use error::{Code, Error, Result};
 pub use hostname::Hostname;

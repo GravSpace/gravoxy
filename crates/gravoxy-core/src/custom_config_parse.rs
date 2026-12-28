@@ -1,83 +1,42 @@
-use crate::access_list::{IpAction, IpRule};
+use crate::access_list::IpAction;
 use crate::error::{invalid, Result};
-use crate::policy::Network;
 
-use super::{
-    DirectiveScope, InlineRedirect, RateLimitRule, RewriteRule, MAX_BODY_SIZE_CAP, MIN_BODY_SIZE,
+use super::validators::{
+    parse_add_header, parse_allow_methods, parse_body_size, parse_header_pair, parse_method,
+    parse_mime_type, parse_on_off, parse_rate_limit, parse_redirect, parse_return,
+    parse_rewrite_flag, parse_timeout, parse_tries, parse_try_files, push_ip_rules, split_first,
+    validate_header_name, validate_location_prefix, validate_rewrite_target,
+    FORBIDDEN_REMOVE_HEADERS, FORBIDDEN_REQUEST_HEADERS,
 };
+use super::{DirectiveScope, RewriteRule};
 
-pub(super) const FORBIDDEN_REQUEST_HEADERS: &[&str] = &[
-    "host",
-    "connection",
-    "keep-alive",
-    "transfer-encoding",
-    "upgrade",
-    "te",
-    "trailer",
-    "proxy-authorization",
-    "proxy-authenticate",
-    "content-length",
-    "set-cookie",
-];
-
-pub(super) const FORBIDDEN_RESPONSE_HEADERS: &[&str] = &[
-    "connection",
-    "keep-alive",
-    "transfer-encoding",
-    "upgrade",
-    "te",
-    "trailer",
-    "content-length",
-    "proxy-authorization",
-    "proxy-authenticate",
-    "set-cookie",
-    "strict-transport-security",
-    "content-security-policy",
-    "x-frame-options",
-    "x-content-type-options",
-];
-
-pub(super) const FORBIDDEN_REMOVE_HEADERS: &[&str] = &[
-    "content-length",
-    "transfer-encoding",
-    "set-cookie",
-    "strict-transport-security",
-    "content-security-policy",
-    "x-frame-options",
-    "x-content-type-options",
-];
-
-pub(super) fn validate_location_prefix(prefix: &str, line_no: usize) -> Result<String> {
-    if !prefix.starts_with('/')
-        || prefix.contains('?')
-        || prefix.contains('#')
-        || prefix.contains("..")
-        || prefix.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(invalid(format!(
-            "line {line_no}: invalid location prefix '{prefix}'"
-        )));
-    }
-    let normalized = if prefix.len() > 1 {
-        prefix.trim_end_matches('/')
+pub(super) fn parse_location_header(rest: &str, line_no: usize) -> Result<(String, bool)> {
+    let target = rest
+        .strip_suffix('{')
+        .map(str::trim)
+        .ok_or_else(|| invalid(format!("line {line_no}: location block must end with '{{'")))?;
+    let (exact, path_raw) = if let Some(after_eq) = target.strip_prefix('=') {
+        (true, after_eq.trim())
     } else {
-        prefix
+        (false, target)
     };
-    Ok(normalized.to_string())
+    let prefix = validate_location_prefix(path_raw, line_no)?;
+    Ok((prefix, exact))
 }
 
 pub(super) fn apply_directive(scope: &mut DirectiveScope, line: &str, line_no: usize) -> Result<()> {
     let (name, rest) = split_first(line);
     match name {
         "proxy_set_header" => {
-            let (hdr, val) = parse_header_pair(rest, FORBIDDEN_REQUEST_HEADERS, line_no)?;
+            let (hdr, val) = parse_header_pair(rest, FORBIDDEN_REQUEST_HEADERS, true, line_no)?;
             upsert_header(&mut scope.request_headers_set, hdr, val);
         }
         "add_header" => {
-            let (hdr, val) = parse_header_pair(rest, FORBIDDEN_RESPONSE_HEADERS, line_no)?;
+            let (hdr, val, always) = parse_add_header(rest, line_no)?;
+            set_always_flag(&mut scope.response_headers_always, &hdr, always);
             upsert_header(&mut scope.response_headers_add, hdr, val);
         }
-        "remove_header" => {
+        "remove_header" | "proxy_hide_header" => {
             let hdr = validate_header_name(rest.trim(), FORBIDDEN_REMOVE_HEADERS, line_no)?;
             if !scope.remove_headers.contains(&hdr) {
                 scope.remove_headers.push(hdr);
@@ -88,6 +47,9 @@ pub(super) fn apply_directive(scope: &mut DirectiveScope, line: &str, line_no: u
         }
         "proxy_max_response_size" => {
             scope.max_response_bytes = Some(parse_body_size(rest.trim(), line_no)?);
+        }
+        "client_body_timeout" => {
+            scope.client_body_timeout_secs = Some(parse_timeout(rest.trim(), 120, line_no)?);
         }
         "proxy_connect_timeout" => {
             scope.connect_timeout_secs = Some(parse_timeout(rest.trim(), 120, line_no)?);
@@ -104,19 +66,42 @@ pub(super) fn apply_directive(scope: &mut DirectiveScope, line: &str, line_no: u
         "allow" => push_ip_rules(&mut scope.ip_rules, IpAction::Allow, rest.trim(), line_no)?,
         "deny" => push_ip_rules(&mut scope.ip_rules, IpAction::Deny, rest.trim(), line_no)?,
         "rewrite" => {
-            let (prefix, replacement) = split_first(rest);
+            let (prefix, tail) = split_first(rest);
+            let (replacement, flag_raw) = split_first(tail);
             let p = validate_location_prefix(prefix, line_no)?;
             let r = validate_rewrite_target(replacement.trim(), line_no)?;
-            scope.rewrite = Some(RewriteRule { prefix: p, replacement: r });
+            let flag = parse_rewrite_flag(flag_raw.trim(), line_no)?;
+            scope.rewrite = Some(RewriteRule { prefix: p, replacement: r, flag });
         }
         "redirect" => {
             let (code_raw, target_raw) = split_first(rest);
             scope.redirect = Some(parse_redirect(code_raw, target_raw.trim(), line_no)?);
+            scope.return_rule = None;
+        }
+        "return" => {
+            let (code_raw, value_raw) = split_first(rest);
+            scope.return_rule = Some(parse_return(code_raw, value_raw.trim(), line_no)?);
+            scope.redirect = None;
+        }
+        "server_tokens" => scope.server_tokens = Some(parse_on_off(rest, name, line_no)?),
+        "proxy_pass_request_headers" => {
+            scope.pass_request_headers = Some(parse_on_off(rest, name, line_no)?);
+        }
+        "proxy_pass_request_body" => {
+            scope.pass_request_body = Some(parse_on_off(rest, name, line_no)?);
+        }
+        "proxy_method" => scope.proxy_method = Some(parse_method(rest, line_no)?),
+        "allow_methods" => scope.allow_methods = parse_allow_methods(rest, line_no)?,
+        "try_files" => scope.try_files_fallback = Some(parse_try_files(rest, line_no)?),
+        "default_type" => scope.default_type = Some(parse_mime_type(rest, line_no)?),
+        "proxy_intercept_errors" => {
+            scope.intercept_errors = Some(parse_on_off(rest, name, line_no)?);
+        }
+        "proxy_next_upstream_tries" => {
+            scope.next_upstream_tries = Some(parse_tries(rest, line_no)?);
         }
         _ => {
-            return Err(invalid(format!(
-                "line {line_no}: unsupported directive '{name}'"
-            )));
+            return Err(invalid(format!("line {line_no}: unsupported directive '{name}'")));
         }
     }
     Ok(())
@@ -130,149 +115,65 @@ pub(super) fn upsert_header(list: &mut Vec<(String, String)>, name: String, valu
     }
 }
 
-fn split_first(s: &str) -> (&str, &str) {
-    let s = s.trim();
-    match s.find(|c: char| c.is_whitespace()) {
-        Some(idx) => (&s[..idx], s[idx..].trim_start()),
-        None => (s, ""),
-    }
-}
-
-fn validate_header_name(raw: &str, forbidden: &[&str], line_no: usize) -> Result<String> {
-    if raw.is_empty()
-        || raw.len() > 64
-        || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-    {
-        return Err(invalid(format!("line {line_no}: invalid header name '{raw}'")));
-    }
-    let lower = raw.to_ascii_lowercase();
-    if forbidden.contains(&lower.as_str()) {
-        return Err(invalid(format!(
-            "line {line_no}: header '{raw}' cannot be modified by custom config"
-        )));
-    }
-    Ok(lower)
-}
-
-fn parse_header_pair(rest: &str, forbidden: &[&str], line_no: usize) -> Result<(String, String)> {
-    let (name_raw, value_raw) = split_first(rest);
-    let name = validate_header_name(name_raw, forbidden, line_no)?;
-    let value = value_raw.trim();
-    let value = value
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(value);
-    if value.is_empty() || value.len() > 1024 {
-        return Err(invalid(format!(
-            "line {line_no}: header value must be 1 to 1024 characters"
-        )));
-    }
-    if value.bytes().any(|b| !(b == b'\t' || (32..=126).contains(&b))) {
-        return Err(invalid(format!(
-            "line {line_no}: header value contains invalid control characters"
-        )));
-    }
-    Ok((name, value.to_string()))
-}
-
-fn parse_body_size(raw: &str, line_no: usize) -> Result<usize> {
-    let lower = raw.to_ascii_lowercase();
-    let (num_str, mult): (&str, usize) = if let Some(n) = lower.strip_suffix("mb").or_else(|| lower.strip_suffix('m')) {
-        (n.trim(), 1024 * 1024)
-    } else if let Some(n) = lower.strip_suffix("kb").or_else(|| lower.strip_suffix('k')) {
-        (n.trim(), 1024)
-    } else if let Some(n) = lower.strip_suffix('b') {
-        (n.trim(), 1)
+fn set_always_flag(list: &mut Vec<String>, name: &str, always: bool) {
+    if always {
+        if !list.iter().any(|h| h == name) {
+            list.push(name.to_string());
+        }
     } else {
-        (lower.as_str(), 1)
-    };
-    let value = num_str
-        .parse::<usize>()
-        .ok()
-        .and_then(|n| n.checked_mul(mult))
-        .ok_or_else(|| invalid(format!("line {line_no}: invalid body size '{raw}'")))?;
-    if !(MIN_BODY_SIZE..=MAX_BODY_SIZE_CAP).contains(&value) {
-        return Err(invalid(format!(
-            "line {line_no}: size must be between 1k and 64m"
-        )));
+        list.retain(|h| h != name);
     }
-    Ok(value)
 }
 
-fn parse_timeout(raw: &str, max_secs: u64, line_no: usize) -> Result<u64> {
-    let num = raw.trim().strip_suffix('s').unwrap_or(raw.trim()).trim();
-    let secs = num
-        .parse::<u64>()
-        .map_err(|_| invalid(format!("line {line_no}: invalid timeout '{raw}'")))?;
-    if secs == 0 || secs > max_secs {
-        return Err(invalid(format!(
-            "line {line_no}: timeout must be between 1s and {max_secs}s"
-        )));
+pub(super) fn merge_scope(merged: &mut DirectiveScope, d: &DirectiveScope) {
+    for (k, v) in &d.request_headers_set {
+        upsert_header(&mut merged.request_headers_set, k.clone(), v.clone());
     }
-    Ok(secs)
-}
-
-fn parse_rate_limit(raw: &str, line_no: usize) -> Result<RateLimitRule> {
-    let (count_raw, unit_raw) = raw
-        .split_once('/')
-        .ok_or_else(|| invalid(format!("line {line_no}: rate_limit must use <count>/<s|m|h>")))?;
-    let max_requests = count_raw
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|n| *n > 0 && *n <= 100_000)
-        .ok_or_else(|| invalid(format!("line {line_no}: invalid rate_limit count '{count_raw}'")))?;
-    let window_secs = match unit_raw.trim().to_ascii_lowercase().as_str() {
-        "s" | "sec" => 1,
-        "m" | "min" => 60,
-        "h" | "hr" => 3600,
-        _ => return Err(invalid(format!("line {line_no}: rate_limit unit must be s, m, or h"))),
-    };
-    Ok(RateLimitRule { max_requests, window_secs })
-}
-
-fn push_ip_rules(rules: &mut Vec<IpRule>, action: IpAction, raw: &str, line_no: usize) -> Result<()> {
-    if raw.eq_ignore_ascii_case("all") {
-        rules.push(IpRule { action, cidr: "0.0.0.0/0".to_string() });
-        rules.push(IpRule { action, cidr: "::/0".to_string() });
-        return Ok(());
+    for (k, v) in &d.response_headers_add {
+        let always = d.response_headers_always.iter().any(|h| h == k);
+        set_always_flag(&mut merged.response_headers_always, k, always);
+        upsert_header(&mut merged.response_headers_add, k.clone(), v.clone());
     }
-    Network::parse(raw).map_err(|_| invalid(format!("line {line_no}: invalid IP or CIDR '{raw}'")))?;
-    rules.push(IpRule { action, cidr: raw.to_string() });
-    Ok(())
-}
-
-fn validate_rewrite_target(target: &str, line_no: usize) -> Result<String> {
-    let lower = target.to_ascii_lowercase();
-    if !target.starts_with('/')
-        || target.starts_with("//")
-        || target.contains("://")
-        || target.contains("..")
-        || lower.contains("%2e%2e")
-        || lower.contains("%252e%252e")
-        || lower.contains("%00")
-        || target.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(invalid(format!(
-            "line {line_no}: invalid rewrite replacement '{target}'"
-        )));
+    for name in &d.remove_headers {
+        if !merged.remove_headers.contains(name) {
+            merged.remove_headers.push(name.clone());
+        }
     }
-    Ok(target.to_string())
-}
-
-fn parse_redirect(code_raw: &str, target: &str, line_no: usize) -> Result<InlineRedirect> {
-    let status = code_raw
-        .parse::<u16>()
-        .ok()
-        .filter(|c| matches!(c, 301 | 302 | 307 | 308))
-        .ok_or_else(|| invalid(format!("line {line_no}: redirect status must be 301, 302, 307, or 308")))?;
-    let safe_relative = target.starts_with('/') && !target.starts_with("//");
-    let safe_scheme = safe_relative || target.starts_with("http://") || target.starts_with("https://");
-    if target.is_empty()
-        || !safe_scheme
-        || target.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(invalid(format!("line {line_no}: invalid redirect target '{target}'")));
+    macro_rules! override_opt {
+        ($field:ident) => {
+            if d.$field.is_some() {
+                merged.$field = d.$field.clone();
+            }
+        };
     }
-    Ok(InlineRedirect { status, target: target.to_string() })
+    override_opt!(max_body_bytes);
+    override_opt!(max_response_bytes);
+    override_opt!(client_body_timeout_secs);
+    override_opt!(connect_timeout_secs);
+    override_opt!(read_timeout_secs);
+    override_opt!(send_timeout_secs);
+    override_opt!(rate_limit);
+    override_opt!(rewrite);
+    override_opt!(server_tokens);
+    override_opt!(pass_request_headers);
+    override_opt!(pass_request_body);
+    override_opt!(proxy_method);
+    override_opt!(try_files_fallback);
+    override_opt!(default_type);
+    override_opt!(intercept_errors);
+    override_opt!(next_upstream_tries);
+    if !d.ip_rules.is_empty() {
+        merged.ip_rules = d.ip_rules.clone();
+    }
+    if !d.allow_methods.is_empty() {
+        merged.allow_methods = d.allow_methods.clone();
+    }
+    if d.redirect.is_some() {
+        merged.redirect = d.redirect.clone();
+        merged.return_rule = None;
+    }
+    if d.return_rule.is_some() {
+        merged.return_rule = d.return_rule.clone();
+        merged.redirect = None;
+    }
 }
