@@ -8,7 +8,10 @@
 //! - Reserved/metadata IPs remain blocked unconditionally by `UpstreamPolicy`
 
 use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use arc_swap::ArcSwap;
 
 use gravoxy_core::error::{invalid, Error};
 use gravoxy_core::policy::Network;
@@ -73,7 +76,8 @@ pub struct RuntimePolicy {
     env_explicit_origins: bool,
     env_defaults: PolicyOverride,
     env_snapshot: PolicySnapshot,
-    inner: RwLock<InnerState>,
+    generation: AtomicU64,
+    inner: ArcSwap<InnerState>,
 }
 
 impl RuntimePolicy {
@@ -130,7 +134,8 @@ impl RuntimePolicy {
             env_explicit_origins,
             env_defaults,
             env_snapshot,
-            inner: RwLock::new(InnerState {
+            generation: AtomicU64::new(0),
+            inner: ArcSwap::from_pointee(InnerState {
                 snapshot,
                 overridden,
             }),
@@ -162,52 +167,57 @@ impl RuntimePolicy {
             &self.env_allowed_origins,
             self.env_explicit_origins,
         )?;
-        if let Ok(mut guard) = self.inner.write() {
-            guard.snapshot = snapshot;
-            guard.overridden = true;
-        }
+        self.inner.store(Arc::new(InnerState {
+            snapshot,
+            overridden: true,
+        }));
+        self.generation.fetch_add(1, Ordering::Release);
         Ok(normalized)
     }
 
     /// Restore the startup environment defaults atomically in memory.
     pub fn reset_to_env(&self) {
-        if let Ok(mut guard) = self.inner.write() {
-            guard.snapshot = self.env_snapshot.clone();
-            guard.overridden = false;
-        }
+        self.inner.store(Arc::new(InnerState {
+            snapshot: self.env_snapshot.clone(),
+            overridden: false,
+        }));
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Monotonic counter incremented whenever the active policy changes (invalidates DNS cache).
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 
     /// Clone the current active snapshot.
     pub fn snapshot(&self) -> PolicySnapshot {
-        self.inner
-            .read()
-            .map(|g| g.snapshot.clone())
-            .unwrap_or_else(|_| self.env_snapshot.clone())
+        self.inner.load().snapshot.clone()
     }
 
     /// Current active upstream destination policy.
     pub fn upstream_policy(&self) -> Arc<UpstreamPolicy> {
-        self.snapshot().upstream_policy
+        Arc::clone(&self.inner.load().snapshot.upstream_policy)
     }
 
     /// Current active trusted reverse proxy CIDRs.
     pub fn trusted_proxies(&self) -> Arc<Vec<Network>> {
-        self.snapshot().trusted_proxies
+        Arc::clone(&self.inner.load().snapshot.trusted_proxies)
     }
 
     /// Current active browser `Origin` allowlist and whether it is explicit.
     pub fn origin_policy(&self) -> (Arc<Vec<String>>, bool) {
-        let snap = self.snapshot();
-        (snap.allowed_origins, snap.explicit_allowed_origins)
+        let guard = self.inner.load();
+        (
+            Arc::clone(&guard.snapshot.allowed_origins),
+            guard.snapshot.explicit_allowed_origins,
+        )
     }
 
     /// Effective policy and ENV baseline for the Settings API response.
     pub fn summary(&self) -> PolicySummary {
-        let (snapshot, overridden) = self
-            .inner
-            .read()
-            .map(|g| (g.snapshot.clone(), g.overridden))
-            .unwrap_or_else(|_| (self.env_snapshot.clone(), false));
+        let guard = self.inner.load();
+        let snapshot = &guard.snapshot;
+        let overridden = guard.overridden;
         PolicySummary {
             upstream_networks: snapshot.upstream_policy.allowed_networks(),
             upstream_ports: snapshot.upstream_policy.allowed_ports().to_vec(),

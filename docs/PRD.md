@@ -1,6 +1,6 @@
 # PRD — Gravoxy
 
-Status: spesifikasi MVP, belum diimplementasikan.
+Status: diimplementasikan (melampaui MVP awal — mencakup ACME, load balancing, L4 streams, DSL deklaratif, RBAC multi-user, dan analitik).
 
 ## Masalah dan cakupan
 
@@ -21,6 +21,6 @@ Bootstrap lokal → login → tambah host → tentukan upstream → impor/pilih 
 
 Target usulan, belum diukur: satu host HTTPS terbit dalam ≤10 menit setelah DNS, sertifikat, node, dan upstream siap; apply valid selesai ≤5 detik pada fixture 100 host dengan Turso sehat; selama outage Turso 5 menit, rute valid ke upstream sehat tetap melayani trafik dan tidak ada mutasi yang dilaporkan berhasil.
 
-Di luar MVP: ACME otomatis, wildcard routing, load balancing, TCP/UDP, konfigurasi proxy bebas, multi-user, multi-tenant, HA, dan grafik analitik. DNS dan penerbitan sertifikat dikelola di luar Gravoxy.
+Di luar cakupan saat ini: wildcard routing, konfigurasi Nginx mentah / regex bebas / skrip Lua, runtime `try_files` (saat ini baru divalidasi saat simpan, belum dieksekusi di data plane Pingora), multi-tenant penuh, dan HA multi-node.
 
 Lihat [Arsitektur](SYSTEM_ARCHITECTURE.md), [Keamanan](SECURITY.md), dan [Design System](DESIGN_SYSTEM.md).

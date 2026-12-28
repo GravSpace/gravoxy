@@ -132,6 +132,9 @@ fn runtime_policy_should_apply_and_reset_to_env_defaults() {
         cookie_secure: crate::config::CookieSecureMode::Auto,
         bootstrap_token: None,
         bootstrap_auto_token: false,
+        workers: None,
+        dns_cache_ttl_secs: 30,
+        upstream_pool_size: 128,
     };
     let rp = RuntimePolicy::new(&cfg, None);
     assert!(!rp.summary().policy_overridden);

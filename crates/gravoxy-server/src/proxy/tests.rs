@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::decision::{decide_request, decide_with_sni, Decision};
-use super::forward::{origin_form, sanitize_headers, set_forwarded_host, set_host, FORWARDING_HEADERS};
+use super::http_helpers::{origin_form, sanitize_headers, set_forwarded_host, set_host, FORWARDING_HEADERS};
 use super::log_sink::LogSink;
 use super::match_acme_challenge;
 use crate::acme::ChallengeRegistry;

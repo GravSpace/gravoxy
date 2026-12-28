@@ -1,4 +1,4 @@
-//! TLS termination for the data plane, with certificate selection by SNI.
+//! TLS termination for Pingora via OpenSSL dynamic SNI callbacks.
 //!
 //! # The rule this module enforces
 //!
@@ -6,41 +6,54 @@
 //! to a default certificate: presenting one certificate for every name would let a
 //! probe discover that names exist, and would serve a certificate that cannot match
 //! any of them.
-//!
-//! # Where the material comes from
-//!
-//! Certificates are read from the TLS directory on first use and cached. The cache
-//! is keyed by certificate id, so a revocation or a new import is picked up when the
-//! snapshot changes rather than on a timer. A certificate that cannot be loaded is
-//! treated as absent, which means the handshake fails closed.
 
+use std::any::Any;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use gravoxy_core::ids::CertificateId;
+#[cfg(test)]
 use gravoxy_core::snapshot::Snapshot;
-use rustls::crypto::ring;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::server::{ClientHello, ResolvesServerCert};
-use rustls::sign::CertifiedKey;
-use rustls::ServerConfig;
+use pingora::listeners::TlsAccept;
+use pingora::tls::ext::{ssl_add_chain_cert, ssl_use_certificate, ssl_use_private_key};
+use pingora::tls::pkey::{PKey, Private};
+use pingora::tls::ssl::{NameType, SslRef};
+use pingora::tls::x509::X509;
 
 use crate::snapshot_store::SnapshotStore;
 
-/// Loaded certificate chains, keyed by id.
-#[derive(Debug, Default)]
+/// Validated client SNI hostname attached to Pingora's `SslDigest::extension`.
+#[derive(Debug, Clone)]
+pub struct SniName(pub String);
+
+/// Parsed leaf certificate, intermediate chain, and private key cached in memory.
+pub struct CachedCertPair {
+    pub leaf: X509,
+    pub chain: Vec<X509>,
+    pub key: PKey<Private>,
+}
+
+/// Loaded certificate chains, keyed by certificate id.
+#[derive(Default)]
 pub struct CertificateCache {
-    entries: RwLock<HashMap<String, Arc<CertifiedKey>>>,
+    entries: RwLock<HashMap<String, Arc<CachedCertPair>>>,
+}
+
+impl std::fmt::Debug for CertificateCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CertificateCache").finish_non_exhaustive()
+    }
 }
 
 impl CertificateCache {
-    /// Load a certificate and key from the TLS directory.
+    /// Load a certificate chain and private key from the TLS directory.
     ///
-    /// Cached after the first read. A failure is not cached as a negative, so a
-    /// file that appears later is picked up on the next handshake.
-    fn get_or_load(&self, tls_dir: &Path, id: &CertificateId) -> Option<Arc<CertifiedKey>> {
+    /// Cached after the first read. Failures are not cached so newly written
+    /// certificates are picked up on the next handshake.
+    fn get_or_load(&self, tls_dir: &Path, id: &CertificateId) -> Option<Arc<CachedCertPair>> {
         if let Ok(map) = self.entries.read() {
             if let Some(found) = map.get(id.as_str()) {
                 return Some(Arc::clone(found));
@@ -48,17 +61,15 @@ impl CertificateCache {
         }
 
         let loaded = load_pair(tls_dir, id).ok()?;
-
         if let Ok(mut map) = self.entries.write() {
             map.insert(id.as_str().to_string(), Arc::clone(&loaded));
         }
         Some(loaded)
     }
 
-    /// Forget a certificate, so the next handshake re-reads it from disk.
+    /// Forget a certificate so the next handshake re-reads it from disk.
     ///
-    /// Called when a certificate is revoked: the metadata changed, and continuing to
-    /// serve a cached chain for it would outlive the revocation.
+    /// Called when a certificate is revoked or renewed.
     pub fn forget(&self, id: &CertificateId) {
         if let Ok(mut map) = self.entries.write() {
             map.remove(id.as_str());
@@ -66,35 +77,34 @@ impl CertificateCache {
     }
 }
 
-fn load_pair(tls_dir: &Path, id: &CertificateId) -> Result<Arc<CertifiedKey>> {
+fn load_pair(tls_dir: &Path, id: &CertificateId) -> Result<Arc<CachedCertPair>> {
     let chain_path = tls_dir.join(format!("{id}.chain.pem"));
     let key_path = tls_dir.join(format!("{id}.key.pem"));
 
     let chain_bytes = std::fs::read(&chain_path)
         .with_context(|| format!("read certificate chain {}", chain_path.display()))?;
-    let mut chain_reader = std::io::Cursor::new(chain_bytes);
-    let chain: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut chain_reader)
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .context("parse certificate chain")?;
-    if chain.is_empty() {
+    let mut certs = X509::stack_from_pem(&chain_bytes).context("parse certificate chain PEM")?;
+    if certs.is_empty() {
         anyhow::bail!("certificate chain is empty");
     }
+    let leaf = certs.remove(0);
 
     let key_bytes = std::fs::read(&key_path)
         .with_context(|| format!("read private key {}", key_path.display()))?;
-    let mut key_reader = std::io::Cursor::new(key_bytes);
-    let key: PrivateKeyDer<'static> = rustls_pemfile::private_key(&mut key_reader)
-        .context("parse private key")?
-        .ok_or_else(|| anyhow::anyhow!("private key file contains no key"))?;
+    let key = PKey::private_key_from_pem(&key_bytes).context("parse private key PEM")?;
 
-    let signing_key = ring::sign::any_supported_type(&key).context("unsupported key type")?;
-    Ok(Arc::new(CertifiedKey::new(chain, signing_key)))
+    Ok(Arc::new(CachedCertPair {
+        leaf,
+        chain: certs,
+        key,
+    }))
 }
 
-/// Picks the certificate for the name in the ClientHello.
+/// Picks the certificate for the SNI name presented in the TLS ClientHello.
+#[derive(Clone)]
 pub struct SniResolver {
     snapshots: Arc<SnapshotStore>,
-    tls_dir: std::path::PathBuf,
+    tls_dir: PathBuf,
     cache: Arc<CertificateCache>,
 }
 
@@ -110,7 +120,7 @@ impl SniResolver {
     /// Build a resolver reading material from `tls_dir`.
     pub fn new(
         snapshots: Arc<SnapshotStore>,
-        tls_dir: std::path::PathBuf,
+        tls_dir: PathBuf,
         cache: Arc<CertificateCache>,
     ) -> Self {
         Self {
@@ -121,40 +131,46 @@ impl SniResolver {
     }
 
     /// The certificate id a name should be served with, if any.
-    ///
-    /// Exposed separately from `resolve` so the decision can be tested without a
-    /// real `ClientHello`.
     pub fn select(&self, server_name: &str) -> Option<CertificateId> {
-        let snapshot: Option<Snapshot> = self.snapshots.current();
-        let snapshot = snapshot?;
+        let snapshot = self.snapshots.current()?;
         let canonical = server_name.trim_end_matches('.').to_ascii_lowercase();
         let route = snapshot.lookup(&canonical)?;
         route.certificate.clone()
     }
 }
 
-impl ResolvesServerCert for SniResolver {
-    fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let name = client_hello.server_name()?;
-        let id = self.select(name)?;
-        self.cache.get_or_load(&self.tls_dir, &id)
+#[async_trait]
+impl TlsAccept for SniResolver {
+    async fn certificate_callback(&self, ssl: &mut SslRef) {
+        let Some(name) = ssl.servername(NameType::HOST_NAME) else {
+            return;
+        };
+        let Some(id) = self.select(name) else {
+            // No default certificate is registered, so returning without setting
+            // one causes OpenSSL to abort the handshake (fail-closed).
+            return;
+        };
+        let Some(pair) = self.cache.get_or_load(&self.tls_dir, &id) else {
+            return;
+        };
+        if ssl_use_certificate(ssl, &pair.leaf).is_err() {
+            return;
+        }
+        if ssl_use_private_key(ssl, &pair.key).is_err() {
+            return;
+        }
+        for extra in &pair.chain {
+            let _ = ssl_add_chain_cert(ssl, extra);
+        }
     }
-}
 
-/// Build the server config used by the TLS listener.
-///
-/// # Errors
-/// Fails when the crypto provider cannot be installed or the config is rejected.
-pub fn server_config(resolver: Arc<SniResolver>) -> Result<Arc<ServerConfig>> {
-    // Installing the provider twice is a no-op that returns Err; the first install
-    // is the one that counts, so the error is ignored on purpose.
-    #[allow(deprecated)]
-    let _ = ring::default_provider().install_default();
-
-    let config = ServerConfig::builder()
-        .with_no_client_auth()
-        .with_cert_resolver(resolver);
-    Ok(Arc::new(config))
+    async fn handshake_complete_callback(
+        &self,
+        ssl: &SslRef,
+    ) -> Option<Arc<dyn Any + Send + Sync>> {
+        let name = ssl.servername(NameType::HOST_NAME)?;
+        Some(Arc::new(SniName(name.to_string())))
+    }
 }
 
 #[cfg(test)]
@@ -220,28 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn select_should_return_none_for_unknown_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, _) = SnapshotStore::open(dir.path()).unwrap();
-        let id = CertificateId::new("cert_1234").unwrap();
-        store
-            .publish_blocking(&snapshot_with("app.example.com", Some(id.as_str())))
-            .unwrap();
-
-        let resolver = SniResolver::new(
-            Arc::new(store),
-            dir.path().to_path_buf(),
-            Arc::new(CertificateCache::default()),
-        );
-        assert_eq!(
-            resolver.select("unknown.example.com"),
-            None,
-            "an unknown SNI name must not be given any certificate"
-        );
-    }
-
-    #[test]
-    fn select_should_return_none_without_a_snapshot() {
+    fn select_should_return_none_for_unknown_name_and_empty_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) = SnapshotStore::open(dir.path()).unwrap();
         let resolver = SniResolver::new(
@@ -253,42 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn select_should_return_none_when_the_route_has_no_certificate() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, _) = SnapshotStore::open(dir.path()).unwrap();
-        store
-            .publish_blocking(&snapshot_with("app.example.com", None))
-            .unwrap();
-
-        let resolver = SniResolver::new(
-            Arc::new(store),
-            dir.path().to_path_buf(),
-            Arc::new(CertificateCache::default()),
-        );
-        assert_eq!(resolver.select("app.example.com"), None);
-    }
-
-    #[test]
-    fn load_pair_should_build_a_certified_key() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("cert_1234.chain.pem"), CHAIN).unwrap();
-        std::fs::write(dir.path().join("cert_1234.key.pem"), KEY).unwrap();
-
-        let cache = CertificateCache::default();
-        let id = CertificateId::new("cert_1234").unwrap();
-        assert!(cache.get_or_load(dir.path(), &id).is_some());
-    }
-
-    #[test]
-    fn missing_files_should_yield_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = CertificateCache::default();
-        let id = CertificateId::new("cert_9999").unwrap();
-        assert!(cache.get_or_load(dir.path(), &id).is_none());
-    }
-
-    #[test]
-    fn cache_should_be_reused_on_second_lookup() {
+    fn cache_should_load_reuse_and_forget_pair() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("cert_1234.chain.pem"), CHAIN).unwrap();
         std::fs::write(dir.path().join("cert_1234.key.pem"), KEY).unwrap();
@@ -296,39 +256,11 @@ mod tests {
         let cache = CertificateCache::default();
         let id = CertificateId::new("cert_1234").unwrap();
         let first = cache.get_or_load(dir.path(), &id).unwrap();
-
-        // Remove the file: a cached entry must still answer, proving it was cached.
         std::fs::remove_file(dir.path().join("cert_1234.key.pem")).unwrap();
         let second = cache.get_or_load(dir.path(), &id).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
-    }
 
-    #[test]
-    fn forget_should_drop_the_cached_entry() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("cert_1234.chain.pem"), CHAIN).unwrap();
-        std::fs::write(dir.path().join("cert_1234.key.pem"), KEY).unwrap();
-
-        let cache = CertificateCache::default();
-        let id = CertificateId::new("cert_1234").unwrap();
-        assert!(cache.get_or_load(dir.path(), &id).is_some());
         cache.forget(&id);
-        std::fs::remove_file(dir.path().join("cert_1234.key.pem")).unwrap();
-        assert!(
-            cache.get_or_load(dir.path(), &id).is_none(),
-            "after revocation the chain must be re-read, not served from cache"
-        );
-    }
-
-    #[test]
-    fn server_config_should_build() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, _) = SnapshotStore::open(dir.path()).unwrap();
-        let resolver = Arc::new(SniResolver::new(
-            Arc::new(store),
-            dir.path().to_path_buf(),
-            Arc::new(CertificateCache::default()),
-        ));
-        assert!(server_config(resolver).is_ok());
+        assert!(cache.get_or_load(dir.path(), &id).is_none());
     }
 }

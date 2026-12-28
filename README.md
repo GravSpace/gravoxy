@@ -6,7 +6,7 @@ Design docs: [PRD](docs/PRD.md) · [Architecture](docs/SYSTEM_ARCHITECTURE.md) �
 
 ## Features
 
-- **Routing & L4 Streams:** Exact-host Proxy, Load Balance (`round_robin`, `ip_hash`, `least_conn` with passive failover), Redirect, 404 Not Found, and TCP/UDP Stream forwarding.
+- **Routing & L4 Streams:** Exact-host Proxy, Load Balance (`round_robin`, `ip_hash`, `least_conn` with passive failover), Redirect, 404 Not Found, and TCP (Pingora `TransportConnector`) / UDP Stream forwarding.
 - **Declarative Custom Config DSL:** Safe per-host directives (`proxy_set_header`, `add_header`, `remove_header`, `client_max_body_size`, proxy timeouts, `allow`/`deny`, `rewrite`, `redirect`, and single-level `location /prefix { ... }`) validated strictly before saving.
 - **TLS & Certificates:** SNI-based certificate selection, ACME Let's Encrypt (HTTP-01 & DNS-01 Cloudflare), Cloudflare Origin CA, manual import, auto-renewal scheduler, and optional SSRF-safe expiry/failure webhook.
 - **Security & RBAC:** Multi-user accounts (`admin`, `operator`, `viewer`), Access Lists (Basic Auth & IP/CIDR), self-service password change & session revocation, per-host rate limiting, and hot-reloadable network policy with immutable SSRF guardrails.
@@ -69,8 +69,11 @@ All runtime data (database, snapshots, TLS material, secrets, logs) is stored un
 | --- | --- | --- |
 | `GRAVOXY_DATA_DIR` | `./data` (`/data` in Docker) | Directory for DB, snapshots, TLS keys, secrets, logs, and `geoip/` |
 | `GRAVOXY_ADMIN_ADDR` | `127.0.0.1:8787` | Admin listener; refuses non-loopback without `GRAVOXY_ALLOW_PUBLIC_ADMIN=1` |
-| `GRAVOXY_PROXY_ADDR` | `0.0.0.0:8088` (`:80` in Docker) | Public listener (`HttpOnly` if `GRAVOXY_PROXY_TLS_ADDR` is set, else HTTP+TLS multiplex) |
-| `GRAVOXY_PROXY_TLS_ADDR` | empty (`0.0.0.0:443` in Docker) | Optional dedicated TLS listener (`TlsOnly`) |
+| `GRAVOXY_PROXY_ADDR` | `0.0.0.0:8088` (`:80` in Docker) | Public HTTP listener (Pingora HTTP-only) |
+| `GRAVOXY_PROXY_TLS_ADDR` | empty (`0.0.0.0:443` in Docker) | Optional dedicated TLS listener (Pingora OpenSSL dynamic SNI + HTTP/2) |
+| `GRAVOXY_WORKERS` | auto (cgroup v2 / host CPUs) | Pingora data-plane worker thread count |
+| `GRAVOXY_DNS_CACHE_TTL_SECS` | `30` | Bounded TTL (seconds) for SSRF-pinned upstream DNS cache |
+| `GRAVOXY_UPSTREAM_POOL_SIZE` | `128` | Pingora upstream keep-alive connection pool size |
 | `GRAVOXY_ALLOW_PUBLIC_ADMIN` | — | Set `1` only when TLS terminates in front of the admin listener |
 | `GRAVOXY_UPSTREAM_NETWORKS` | `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | Allowed upstream CIDRs (ENV default; overridable live in Settings) |
 | `GRAVOXY_UPSTREAM_PORTS` | `80,443,8080,8443` | Allowed upstream ports (ENV default; overridable live in Settings) |

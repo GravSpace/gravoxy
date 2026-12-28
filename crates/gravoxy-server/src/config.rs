@@ -63,6 +63,12 @@ pub struct Config {
     pub bootstrap_token: Option<String>,
     /// Generate and log a one-time bootstrap token on startup when no admin exists.
     pub bootstrap_auto_token: bool,
+    /// Optional Pingora worker thread count override (`GRAVOXY_WORKERS`).
+    pub workers: Option<usize>,
+    /// TTL in seconds for the SSRF-validated upstream DNS cache (`GRAVOXY_DNS_CACHE_TTL_SECS`).
+    pub dns_cache_ttl_secs: u64,
+    /// Pingora upstream keep-alive connection pool size (`GRAVOXY_UPSTREAM_POOL_SIZE`).
+    pub upstream_pool_size: usize,
 }
 
 impl Config {
@@ -147,6 +153,19 @@ impl Config {
             .filter(|s| !s.is_empty());
         let bootstrap_auto_token =
             std::env::var("GRAVOXY_BOOTSTRAP_AUTO_TOKEN").as_deref() == Ok("1");
+        let workers = std::env::var("GRAVOXY_WORKERS")
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0);
+        let dns_cache_ttl_secs = std::env::var("GRAVOXY_DNS_CACHE_TTL_SECS")
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(30);
+        let upstream_pool_size = std::env::var("GRAVOXY_UPSTREAM_POOL_SIZE")
+            .ok()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(128);
 
         let config = Self {
             data_dir,
@@ -163,6 +182,9 @@ impl Config {
             cookie_secure,
             bootstrap_token,
             bootstrap_auto_token,
+            workers,
+            dns_cache_ttl_secs,
+            upstream_pool_size,
         };
         config.check_listeners()?;
         Ok(config)
@@ -338,6 +360,9 @@ mod tests {
             cookie_secure: CookieSecureMode::Auto,
             bootstrap_token: None,
             bootstrap_auto_token: false,
+            workers: None,
+            dns_cache_ttl_secs: 30,
+            upstream_pool_size: 128,
         };
         assert_eq!(
             cfg.snapshot_dir(),
@@ -364,6 +389,9 @@ mod tests {
             cookie_secure: CookieSecureMode::Auto,
             bootstrap_token: None,
             bootstrap_auto_token: false,
+            workers: None,
+            dns_cache_ttl_secs: 30,
+            upstream_pool_size: 128,
         };
         assert!(base.check_listeners().is_err());
 

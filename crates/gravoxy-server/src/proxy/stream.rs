@@ -1,4 +1,8 @@
-//! TCP and UDP stream forwarding supervisor reconciled from active snapshots.
+//! TCP (Pingora `TransportConnector`) and UDP stream forwarding supervisor reconciled from active snapshots.
+//!
+//! TCP listens via Tokio so stream ports can hot-reload on revision activation (Pingora's `Server`
+//! binds listeners strictly before `run_forever()`), while outbound TCP connections use Pingora's
+//! `TransportConnector` + `BasicPeer`. UDP stays on Tokio `UdpSocket` (Pingora has no UDP transport).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -6,13 +10,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gravoxy_core::stream::StreamRoute;
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use pingora::connectors::TransportConnector;
+use pingora::protocols::l4::socket::SocketAddr as PingoraSocketAddr;
+use pingora::upstreams::peer::{BasicPeer, PeerOptions};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::runtime_policy::RuntimePolicy;
 
-use super::forward::resolve_and_check;
+use super::dns_cache::resolve_and_check;
 use super::log_sink::LogSink;
 
 struct RunningGroup {
@@ -47,12 +54,14 @@ impl StreamSupervisor {
         }
 
         let (stop_tx, stop_rx) = watch::channel(false);
+        let tcp_connector = Arc::new(TransportConnector::new(None));
         let mut handles = Vec::new();
         for route in routes.into_iter().filter(|r| r.enabled) {
             if route.tcp {
                 handles.push(tokio::spawn(run_tcp_stream(
                     route.clone(),
                     Arc::clone(&runtime_policy),
+                    Arc::clone(&tcp_connector),
                     logs.clone(),
                     stop_rx.clone(),
                 )));
@@ -87,6 +96,7 @@ impl StreamSupervisor {
 async fn run_tcp_stream(
     route: StreamRoute,
     runtime_policy: Arc<RuntimePolicy>,
+    connector: Arc<TransportConnector>,
     logs: LogSink,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -99,7 +109,7 @@ async fn run_tcp_stream(
         }
     };
     let conn_limit = Arc::new(tokio::sync::Semaphore::new(1024));
-    logs.record("stream", "info", &format!("stream tcp listening on :{}", route.listen_port));
+    logs.record("stream", "info", &format!("stream tcp listening on :{} (pingora connector)", route.listen_port));
 
     loop {
         tokio::select! {
@@ -111,6 +121,7 @@ async fn run_tcp_stream(
                 };
                 let route = route.clone();
                 let runtime_policy = Arc::clone(&runtime_policy);
+                let connector = Arc::clone(&connector);
                 let logs = logs.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
@@ -124,10 +135,14 @@ async fn run_tcp_stream(
                     let Some(&target_addr) = addrs.first() else {
                         return;
                     };
-                    let Ok(Ok(mut outbound)) = tokio::time::timeout(
-                        Duration::from_secs(10),
-                        TcpStream::connect(target_addr),
-                    ).await else {
+                    let mut upstream_peer = BasicPeer {
+                        _address: PingoraSocketAddr::Inet(target_addr),
+                        sni: String::new(),
+                        options: PeerOptions::new(),
+                    };
+                    upstream_peer.options.connection_timeout = Some(Duration::from_secs(10));
+                    upstream_peer.options.idle_timeout = Some(Duration::from_secs(60));
+                    let Ok(mut outbound) = connector.new_stream(&upstream_peer).await else {
                         return;
                     };
                     let _ = tokio::time::timeout(

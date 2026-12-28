@@ -19,9 +19,10 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use arc_swap::ArcSwap;
+use arc_swap::ArcSwapOption;
 use gravoxy_core::Snapshot;
 use tokio::sync::Mutex;
 
@@ -30,7 +31,7 @@ use tokio::sync::Mutex;
 pub struct SnapshotStore {
     dir: PathBuf,
     active_path: PathBuf,
-    current: ArcSwap<Option<Snapshot>>,
+    current: ArcSwapOption<Snapshot>,
     publish_lock: Mutex<()>,
 }
 
@@ -55,7 +56,7 @@ impl SnapshotStore {
             Self {
                 dir: dir.to_path_buf(),
                 active_path,
-                current: ArcSwap::from_pointee(initial),
+                current: ArcSwapOption::new(initial.map(Arc::new)),
                 publish_lock: Mutex::new(()),
             },
             warning,
@@ -63,8 +64,8 @@ impl SnapshotStore {
     }
 
     /// Snapshot currently serving requests, if any.
-    pub fn current(&self) -> Option<Snapshot> {
-        self.current.load().as_ref().clone()
+    pub fn current(&self) -> Option<Arc<Snapshot>> {
+        self.current.load_full()
     }
 
     /// Whether a valid snapshot is loaded. False means no route may be served.
@@ -120,7 +121,7 @@ impl SnapshotStore {
         .context("snapshot task")??;
 
         // No I/O past this point: the pointer swap is the acknowledgement point.
-        self.current.store(std::sync::Arc::new(Some(snapshot.clone())));
+        self.current.store(Some(Arc::new(snapshot.clone())));
         Ok(snapshot)
     }
 
@@ -150,7 +151,7 @@ impl SnapshotStore {
         std::fs::rename(&tmp, &self.active_path).context("promote snapshot")?;
         sync_dir(&self.dir)?;
         self.current
-            .store(std::sync::Arc::new(Some(candidate.clone())));
+            .store(Some(Arc::new(candidate.clone())));
         Ok(candidate.clone())
     }
 }

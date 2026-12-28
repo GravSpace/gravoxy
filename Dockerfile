@@ -18,6 +18,8 @@ RUN apt-get update \
         clang \
         cmake \
         libclang-dev \
+        libssl-dev \
+        perl \
         pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
@@ -41,6 +43,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        libssl3 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 gravoxy \
     && useradd --system --uid 10001 --gid gravoxy --home-dir /data --shell /usr/sbin/nologin gravoxy \

@@ -84,11 +84,15 @@ impl AnalyticsSink {
         }
     }
 
-    /// Enqueue an event without blocking the proxy hot path.
-    pub fn record(&self, event: AccessEvent) {
+    /// Reserve a bounded channel slot before constructing the event so a full
+    /// channel never wastes CPU allocating and discarding telemetry records.
+    pub fn record_with<F: FnOnce() -> AccessEvent>(&self, build: F) {
         let Some(tx) = &self.tx else { return };
-        if tx.try_send(event).is_err() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
+        match tx.try_reserve() {
+            Ok(permit) => permit.send(build()),
+            Err(_) => {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+            }
         }
     }
 
@@ -152,7 +156,13 @@ pub async fn flush_batch(conn: &Connection, batch: &mut Vec<AccessEvent>) {
         }
     };
 
-    for ev in batch.drain(..) {
+    for mut ev in batch.drain(..) {
+        if ev.created_at.is_empty() {
+            ev.created_at = OffsetDateTime::from_unix_timestamp(ev.ts)
+                .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default();
+        }
         let res = tx
             .execute(
                 "INSERT INTO access_events (

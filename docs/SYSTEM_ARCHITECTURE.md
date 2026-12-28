@@ -1,6 +1,6 @@
 # System Architecture — Gravoxy
 
-Status: rancangan, belum diimplementasikan. Lihat [PRD](PRD.md), [Keamanan](SECURITY.md), dan [Design System](DESIGN_SYSTEM.md).
+Status: terimplementasi (Pingora `0.9.1` + OpenSSL dynamic SNI + Axum + Svelte 5 + libSQL). Lihat [PRD](PRD.md), [Keamanan](SECURITY.md), dan [Design System](DESIGN_SYSTEM.md).
 
 ## Topologi dan tanggung jawab
 
@@ -36,4 +36,10 @@ Kode error: `401` sesi tidak valid, `403` kebijakan akses, `409` konflik revisi/
 
 Pisahkan liveness, readiness proxy, dan status DB admin. Catat versi aktif dan hasil apply secara teredaksi. Backup DB serta material TLS/snapshot secara terpisah dan terenkripsi; uji pemulihan bersama agar referensi sertifikat tidak putus. Target deployment awal: satu host Linux dengan volume privat persisten.
 
-Rujukan: [Pingora Proxy](https://docs.rs/pingora-proxy/latest/pingora_proxy/), [Svelte](https://svelte.dev/docs/svelte/overview), [Turso Rust SDK](https://docs.turso.tech/sdk/rust/quickstart). Sebelum implementasi, spike pemilihan dan pembaruan SNI sesuai backend TLS Pingora, publikasi snapshot konsisten untuk HTTP/TLS, dan transaksi compare-and-set pada SDK libSQL terpilih. Uji crash sebelum/sesudah commit serta restore volume; jangan menganggap kemampuan ini sudah terbukti oleh rancangan.
+Rujukan: [Pingora Proxy](https://docs.rs/pingora-proxy/latest/pingora_proxy/), [Svelte](https://svelte.dev/docs/svelte/overview), [Turso Rust SDK](https://docs.turso.tech/sdk/rust/quickstart).
+
+**Status implementasi data plane (Pingora `0.9.1`):**
+- Listener HTTP-only (`GRAVOXY_PROXY_ADDR`) dan TLS-only (`GRAVOXY_PROXY_TLS_ADDR`) terpisah dengan HTTP/2 (`enable_h2()`) dan OpenSSL `TlsAccept` dynamic SNI fail-closed (menolak SNI tak dikenal saat handshake; mendukung `:authority` HTTP/2 dan validasi konflik `Host` sesuai RFC 9113).
+- `DnsCache` terbatas (4.096 entri, TTL default 30 detik via `GRAVOXY_DNS_CACHE_TTL_SECS`) memvalidasi setiap IP terhadap `UpstreamPolicy` dan mem-pin `SocketAddr` ke `HttpPeer`.
+- Control plane (`axum`), scheduler ACME, health checker, dan `StreamSupervisor` berjalan di `ControlPlaneService` (`BackgroundService` Pingora). Koneksi TCP L4 keluar menggunakan Pingora `TransportConnector` + `BasicPeer` dengan listener Tokio agar port stream tetap mendukung hot-reload saat aktivasi revisi; UDP tetap di Tokio `UdpSocket`.
+- Jumlah worker ditentukan otomatis via `GRAVOXY_WORKERS` atau batas CPU host / Linux cgroup v2 (`cpu.max`), dengan pool keep-alive default 128 (`GRAVOXY_UPSTREAM_POOL_SIZE`).

@@ -240,7 +240,7 @@ pub async fn activate(
     if let Err(err) = revalidate(&state, &revision.payload, now, &auth.correlation).await {
         return err.into_response();
     }
-    let serving = state.snapshots.current().map(|s| s.revision);
+    let serving = state.snapshots.current().map(|s| s.revision.clone());
     if let Err(err) = store::mark_applying(&state.db, &id, serving.as_ref(), now).await {
         return internal(err).into_response();
     }

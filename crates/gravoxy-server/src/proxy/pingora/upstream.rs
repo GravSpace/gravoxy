@@ -1,0 +1,227 @@
+//! Upstream peer selection (DNS cache + SSRF IP pinning + LB failover) and request header filtering.
+
+use std::io::Write;
+
+use gravoxy_core::Scheme;
+use http::header::{HeaderName, AUTHORIZATION, CONTENT_LENGTH, HOST};
+use http::HeaderValue;
+use pingora::http::RequestHeader;
+use pingora::prelude::*;
+
+const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
+const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
+const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
+
+use crate::proxy::custom_headers::{
+    apply_proxy_method, expand_vars, RequestVarContext, PRESERVED_WHEN_HEADERS_OFF,
+};
+use crate::proxy::http_helpers::{FORWARDING_HEADERS, HOP_BY_HOP};
+use crate::proxy::ProxyState;
+
+use super::{http_status_error, ProxyCtx};
+
+/// Pick the next validated upstream peer using [`DnsCache`] IP pinning and LB ordering.
+pub async fn select_upstream_peer(
+    state: &ProxyState,
+    ctx: &mut ProxyCtx,
+) -> Result<Box<HttpPeer>> {
+    let opts = ctx
+        .opts
+        .as_ref()
+        .ok_or_else(|| http_status_error(502, "missing forward options"))?;
+    let policy = state.runtime_policy.upstream_policy();
+    let policy_gen = state.runtime_policy.generation();
+    let total_targets = if ctx.is_lb {
+        ctx.lb_targets.len()
+    } else {
+        usize::from(ctx.single_target.is_some())
+    };
+    let max_idx = total_targets.min(ctx.lb_max_tries);
+
+    while ctx.lb_idx < max_idx {
+        let target = if ctx.is_lb {
+            &ctx.lb_targets[ctx.lb_idx]
+        } else {
+            let Some(single) = ctx.single_target.as_ref() else {
+                break;
+            };
+            single
+        };
+        let authority = target.authority();
+        ctx.upstream_authority = Some(authority.clone());
+
+        match state
+            .dns_cache
+            .resolve_and_check(&policy, policy_gen, &target.host, target.port)
+            .await
+        {
+            Ok(addrs) => {
+                if let Some(&addr) = addrs.first() {
+                    let is_https = target.scheme == Scheme::Https;
+                    let sni = if is_https {
+                        target.host.trim_matches(['[', ']']).to_string()
+                    } else {
+                        String::new()
+                    };
+                    let mut peer = HttpPeer::new(addr, is_https, sni);
+                    peer.options.connection_timeout = Some(opts.connect_timeout);
+                    peer.options.read_timeout = Some(opts.read_timeout);
+                    peer.options.write_timeout = Some(opts.send_timeout);
+                    peer.options.idle_timeout = Some(std::time::Duration::from_secs(60));
+                    peer.options.verify_cert = is_https;
+                    peer.options.verify_hostname = is_https;
+                    if ctx.is_lb {
+                        ctx.lb_guard = Some(state.lb.enter_target(&authority));
+                    }
+                    return Ok(Box::new(peer));
+                }
+            }
+            Err(err) => {
+                state.logs.record(
+                    "proxy",
+                    "warn",
+                    &format!("{} -> {authority} resolve/policy failed: {err}", ctx.host),
+                );
+            }
+        }
+
+        if ctx.lb_cooldown_secs > 0 {
+            state.lb.mark_failed(&authority, ctx.lb_cooldown_secs);
+        }
+        ctx.lb_idx = ctx.lb_idx.saturating_add(1);
+    }
+
+    ctx.outcome = "upstream_error";
+    Err(http_status_error(502, "upstream unavailable"))
+}
+
+/// Sanitize forwarding/hop-by-hop headers and apply custom request directives before sending upstream.
+pub fn filter_upstream_request(upstream_request: &mut RequestHeader, ctx: &ProxyCtx) {
+    let Some(opts) = &ctx.opts else {
+        return;
+    };
+    let authority = ctx
+        .upstream_authority
+        .as_deref()
+        .unwrap_or(&opts.host_header);
+
+    if let Some(rewritten) = &opts.rewritten_path {
+        if let Ok(uri) = rewritten.parse::<http::Uri>() {
+            upstream_request.set_uri(uri);
+        }
+    }
+
+    let mut strip_req_body_len = false;
+    if let Ok(val) = HeaderValue::from_str(authority) {
+        let _ = upstream_request.insert_header(HOST, val);
+    }
+    for name in FORWARDING_HEADERS {
+        upstream_request.remove_header(*name);
+    }
+    for name in HOP_BY_HOP {
+        if ctx.is_ws && (*name == "connection" || *name == "upgrade") {
+            continue;
+        }
+        upstream_request.remove_header(*name);
+    }
+    if opts.strip_auth {
+        upstream_request.remove_header(&AUTHORIZATION);
+    }
+    let mut ip_buf = [0u8; 45];
+    let mut ip_cursor = std::io::Cursor::new(&mut ip_buf[..]);
+    if write!(ip_cursor, "{}", ctx.peer.ip()).is_ok() {
+        let len = ip_cursor.position() as usize;
+        if let Ok(val) = HeaderValue::from_bytes(&ip_buf[..len]) {
+            let _ = upstream_request.insert_header(X_FORWARDED_FOR, val);
+        }
+    }
+    let _ = upstream_request.insert_header(
+        X_FORWARDED_PROTO,
+        HeaderValue::from_static(if ctx.is_tls { "https" } else { "http" }),
+    );
+    let client_host = opts.host_header.trim();
+    if !client_host.is_empty() {
+        if let Ok(val) = HeaderValue::from_str(client_host) {
+            let _ = upstream_request.insert_header(X_FORWARDED_HOST, val);
+        }
+    }
+
+    if let Some(scope) = &opts.directives {
+        strip_req_body_len = scope.pass_request_body == Some(false);
+        if scope.proxy_method.is_some() {
+            let mut method = upstream_request.method.clone();
+            apply_proxy_method(&mut method, scope);
+            if method != upstream_request.method {
+                upstream_request.set_method(method);
+            }
+        }
+        let var_ctx = RequestVarContext {
+            client_ip: opts.client_ip,
+            client_port: opts.client_port,
+            is_tls: ctx.is_tls,
+            host_header: &opts.host_header,
+            server_name: &opts.server_name,
+            original_uri: &opts.original_uri,
+            method: &opts.request_method,
+            user_agent: &opts.user_agent,
+        };
+        if scope.pass_request_headers == Some(false) {
+            let drop_names: Vec<HeaderName> = upstream_request
+                .headers
+                .keys()
+                .filter(|k| !PRESERVED_WHEN_HEADERS_OFF.contains(&k.as_str()))
+                .cloned()
+                .collect();
+            for name in drop_names {
+                upstream_request.remove_header(&name);
+            }
+        }
+        for (name, raw_val) in &scope.request_headers_set {
+            let Ok(hdr_name) = HeaderName::from_bytes(name.as_bytes()) else { continue };
+            if raw_val.is_empty() {
+                upstream_request.remove_header(&hdr_name);
+                continue;
+            }
+            if raw_val.contains('$') {
+                let expanded = expand_vars(raw_val, &var_ctx);
+                if let Ok(hdr_val) = HeaderValue::from_str(&expanded) {
+                    let _ = upstream_request.insert_header(hdr_name, hdr_val);
+                }
+            } else if let Ok(hdr_val) = HeaderValue::from_str(raw_val) {
+                let _ = upstream_request.insert_header(hdr_name, hdr_val);
+            }
+        }
+    }
+    if strip_req_body_len {
+        upstream_request.remove_header(&CONTENT_LENGTH);
+    }
+}
+
+/// Mark failed LB target in cooldown and retry next target for idempotent requests.
+pub fn handle_fail_to_connect(
+    state: &ProxyState,
+    ctx: &mut ProxyCtx,
+    mut e: Box<Error>,
+) -> Box<Error> {
+    ctx.lb_guard = None;
+    if let Some(authority) = &ctx.upstream_authority {
+        if ctx.lb_cooldown_secs > 0 {
+            state.lb.mark_failed(authority, ctx.lb_cooldown_secs);
+        }
+        state.logs.record(
+            "proxy",
+            "warn",
+            &format!("{} -> {authority} connect failed: {e}", ctx.host),
+        );
+    }
+
+    let max_idx = ctx.lb_targets.len().min(ctx.lb_max_tries);
+    let next = ctx.lb_idx.saturating_add(1);
+    if ctx.can_retry_connect && next < max_idx {
+        ctx.lb_idx = next;
+        e.set_retry(true);
+    } else {
+        ctx.outcome = "upstream_error";
+    }
+    e
+}

@@ -1,10 +1,12 @@
 //! Gravoxy server.
 //!
 //! Two listeners, two trust levels:
-//! - Admin on loopback: SPA and `/api/*`.
-//! - Proxy on the public address: routing from the last committed snapshot.
+//! - Admin on loopback (axum inside Pingora background service): SPA and `/api/*`.
+//! - Proxy on the public address (Pingora HTTP/TLS data plane): routing from the
+//!   last committed snapshot with upstream keep-alive pooling and DNS caching.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tracing_subscriber::EnvFilter;
@@ -25,8 +27,7 @@ mod store;
 mod tls;
 mod tls_listener;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -38,6 +39,27 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    let init_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("build startup tokio runtime")?;
+    let (config, proxy_state, sni, control_plane) = init_rt.block_on(bootstrap_app())?;
+    drop(init_rt);
+
+    if let Some((cp, config)) = control_plane.zip(Some(config)) {
+        proxy::pingora::run(&config, proxy_state, sni, cp)?;
+    }
+    Ok(())
+}
+
+type BootstrapBundle = (
+    config::Config,
+    proxy::ProxyState,
+    Arc<tls_listener::SniResolver>,
+    Option<proxy::pingora::server::ControlPlaneHandles>,
+);
+
+async fn bootstrap_app() -> Result<BootstrapBundle> {
     let mut config = config::Config::from_env().context("read configuration")?;
     tracing::info!(
         admin = %config.admin_addr,
@@ -83,8 +105,13 @@ async fn main() -> Result<()> {
         config.geoip_city_path.as_deref(),
         config.geoip_asn_path.as_deref(),
     ));
-    let seed_cli = std::env::args().any(|arg| arg == "--seed-demo");
-    if seed_cli {
+    let sni = Arc::new(tls_listener::SniResolver::new(
+        Arc::clone(&snapshots),
+        config.tls_dir(),
+        Arc::clone(&tls_cache),
+    ));
+
+    if std::env::args().any(|arg| arg == "--seed-demo") {
         let report = seed::seed_demo(&conn, &geo, None).await?;
         tracing::info!(
             access_events = report.access_events,
@@ -92,8 +119,10 @@ async fn main() -> Result<()> {
             access_lists = report.access_lists,
             "demo seed completed"
         );
-        return Ok(());
+        let dummy = make_dummy_state(snapshots, challenges, geo, &config, conn).await?;
+        return Ok((config, dummy, sni, None));
     }
+
     let logs = proxy::log_sink::LogSink::with_dir(config.logs_dir());
     let initial_settings = store::settings::load_settings(&conn).await.unwrap_or_default();
     let runtime_settings = Arc::new(runtime_settings::RuntimeSettings::from_settings(&initial_settings));
@@ -114,49 +143,18 @@ async fn main() -> Result<()> {
             "demo seed applied on startup"
         );
     }
+
     let analytics = analytics::AnalyticsSink::spawn(conn.clone(), Arc::clone(&runtime_settings));
     let streams = Arc::new(proxy::stream::StreamSupervisor::default());
     let lb = Arc::new(proxy::load_balancer::LbRuntime::default());
+    let dns_cache = Arc::new(proxy::dns_cache::DnsCache::new(Duration::from_secs(
+        config.dns_cache_ttl_secs,
+    )));
     let rate_limiter = Arc::new(proxy::rate_limit::RateLimiter::default());
-
-    if let Some(active_snap) = snapshots.current() {
-        streams.reconcile(
-            active_snap.streams.clone(),
-            Arc::clone(&runtime_policy),
-            logs.clone(),
-        );
-    }
-
-    acme::spawn_renewal_scheduler(
-        conn.clone(),
-        config.tls_dir(),
-        config.secrets_dir(),
-        challenges.clone(),
-        Arc::clone(&tls_cache),
-    );
-    proxy::health_check::spawn_health_checker(
-        Arc::clone(&snapshots),
-        Arc::clone(&runtime_policy),
-        Arc::clone(&lb),
-        logs.clone(),
-    );
-    {
-        let cleanup_db = conn.clone();
-        let cleanup_rl = Arc::clone(&rate_limiter);
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3600));
-            loop {
-                ticker.tick().await;
-                let now = time::OffsetDateTime::now_utc();
-                let _ = auth::prune_stale_auth_rows(&cleanup_db, now).await;
-                cleanup_rl.prune();
-            }
-        });
-    }
 
     let state = api::AppState::from_config(
         &config,
-        conn,
+        conn.clone(),
         Arc::clone(&snapshots),
         Arc::clone(&tls_cache),
         challenges.clone(),
@@ -168,7 +166,6 @@ async fn main() -> Result<()> {
         Arc::clone(&streams),
     );
     let admin = api::router(state);
-
     let static_dir = config::static_dir(&config.data_dir);
     let app = if static_dir.exists() {
         tracing::info!(dir = %static_dir.display(), "serving SPA");
@@ -180,91 +177,60 @@ async fn main() -> Result<()> {
         );
         admin
     };
+    let app = app
+        .layer(axum::middleware::from_fn(api::origin::security_headers))
+        .into_make_service_with_connect_info::<std::net::SocketAddr>();
 
-    let app = app.layer(axum::middleware::from_fn(api::origin::security_headers));
-    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    let listener = tokio::net::TcpListener::bind(config.admin_addr)
-        .await
-        .with_context(|| format!("bind admin listener {}", config.admin_addr))?;
-    tracing::info!(addr = %config.admin_addr, "admin listener ready");
-
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-    let sni = Arc::new(tls_listener::SniResolver::new(
-        Arc::clone(&snapshots),
-        config.tls_dir(),
-        Arc::clone(&tls_cache),
-    ));
     let proxy_state = proxy::ProxyState {
         snapshots: Arc::clone(&snapshots),
-        tls: Some(sni),
+        challenges: challenges.clone(),
+        lb: Arc::clone(&lb),
+        dns_cache: Arc::clone(&dns_cache),
+        rate_limiter: Arc::clone(&rate_limiter),
+        logs: logs.clone(),
+        analytics,
+        runtime_settings,
+        runtime_policy: Arc::clone(&runtime_policy),
+        geo,
+    };
+
+    let control_plane = proxy::pingora::server::ControlPlaneHandles {
+        admin_addr: config.admin_addr,
+        app,
+        db: conn,
+        config: config.clone(),
+        snapshots,
+        tls_cache,
         challenges,
         lb,
         rate_limiter,
+        dns_cache,
+        runtime_policy,
         logs,
-        analytics,
+        streams,
+    };
+    Ok((config, proxy_state, sni, Some(control_plane)))
+}
+
+async fn make_dummy_state(
+    snapshots: Arc<snapshot_store::SnapshotStore>,
+    challenges: acme::ChallengeRegistry,
+    geo: Arc<analytics::geo::GeoResolver>,
+    config: &config::Config,
+    conn: libsql::Connection,
+) -> Result<proxy::ProxyState> {
+    let runtime_settings = Arc::new(runtime_settings::RuntimeSettings::default());
+    let runtime_policy = Arc::new(runtime_policy::RuntimePolicy::new(config, None));
+    Ok(proxy::ProxyState {
+        snapshots,
+        challenges,
+        lb: Arc::new(proxy::load_balancer::LbRuntime::default()),
+        dns_cache: Arc::new(proxy::dns_cache::DnsCache::default()),
+        rate_limiter: Arc::new(proxy::rate_limit::RateLimiter::default()),
+        logs: proxy::log_sink::LogSink::default(),
+        analytics: analytics::AnalyticsSink::spawn(conn, Arc::clone(&runtime_settings)),
         runtime_settings,
         runtime_policy,
         geo,
-    };
-    let proxy_mode = if config.proxy_tls_addr.is_some() {
-        proxy::ListenerMode::HttpOnly
-    } else {
-        proxy::ListenerMode::Auto
-    };
-    let proxy_handle = tokio::spawn(proxy::serve_with_mode(
-        config.proxy_addr,
-        proxy_state.clone(),
-        proxy_mode,
-        shutdown_rx.clone(),
-    ));
-    let proxy_tls_handle = config.proxy_tls_addr.map(|tls_addr| {
-        tokio::spawn(proxy::serve_with_mode(
-            tls_addr,
-            proxy_state,
-            proxy::ListenerMode::TlsOnly,
-            shutdown_rx,
-        ))
-    });
-
-    let admin_result = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("admin listener");
-
-    let _ = shutdown_tx.send(true);
-    streams.shutdown();
-    if let Ok(Err(err)) = proxy_handle.await {
-        tracing::error!(error = %err, "proxy listener failed");
-    }
-    if let Some(handle) = proxy_tls_handle {
-        if let Ok(Err(err)) = handle.await {
-            tracing::error!(error = %err, "proxy TLS listener failed");
-        }
-    }
-
-    admin_result
-}
-
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut stream) => {
-                stream.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
-    }
-    tracing::info!("shutdown signal received; finishing in-flight requests");
+    })
 }

@@ -9,7 +9,7 @@ use tokio::net::TcpStream;
 use crate::runtime_policy::RuntimePolicy;
 use crate::snapshot_store::SnapshotStore;
 
-use super::forward::resolve_and_check;
+use super::dns_cache::resolve_and_check;
 use super::load_balancer::LbRuntime;
 use super::log_sink::LogSink;
 
