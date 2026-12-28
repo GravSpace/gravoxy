@@ -8,6 +8,7 @@
 
 pub mod access_list;
 pub mod cert;
+pub mod custom_config;
 pub mod diff;
 pub mod error;
 pub mod hostname;
@@ -22,6 +23,7 @@ pub mod upstream;
 
 pub use access_list::{evaluate_ip, AccessAuthUser, AccessList, IpAction, IpRule};
 pub use cert::Certificate;
+pub use custom_config::{parse_custom_config, CustomDirectives, DirectiveScope, LocationBlock};
 pub use diff::{diff_payloads, RevisionDiff};
 pub use error::{Code, Error, Result};
 pub use hostname::Hostname;

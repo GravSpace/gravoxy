@@ -3,19 +3,24 @@
   import { RequestError } from './lib/api';
   import AppShell from './lib/AppShell.svelte';
   import LoginScreen from './lib/LoginScreen.svelte';
-  import AccessListsScreen from './lib/access-lists/AccessListsScreen.svelte';
-  import AnalyticsScreen from './lib/analytics/AnalyticsScreen.svelte';
-  import CertificatesScreen from './lib/certificates/CertificatesScreen.svelte';
-  import DashboardScreen from './lib/dashboard/DashboardScreen.svelte';
-  import HostsScreen from './lib/hosts/HostsScreen.svelte';
-  import AuditLogsScreen from './lib/logs/AuditLogsScreen.svelte';
-  import RuntimeLogsScreen from './lib/logs/RuntimeLogsScreen.svelte';
-  import SettingsScreen from './lib/settings/SettingsScreen.svelte';
   import type { Screen, SessionBody, StatusBody } from './lib/types';
+  import { toast } from '@ui-sdk/svelte/toast';
   import ConnectionBanner from './lib/ui/ConnectionBanner.svelte';
+  import { t } from './lib/i18n/index.svelte';
   import Toaster from './lib/ui/Toaster.svelte';
   import { createThemeState } from './lib/ui/theme.svelte';
-  import UsersScreen from './lib/users/UsersScreen.svelte';
+
+  const screenLoaders = {
+    dashboard: () => import('./lib/dashboard/DashboardScreen.svelte'),
+    analytics: () => import('./lib/analytics/AnalyticsScreen.svelte'),
+    hosts: () => import('./lib/hosts/HostsScreen.svelte'),
+    'access-lists': () => import('./lib/access-lists/AccessListsScreen.svelte'),
+    certificates: () => import('./lib/certificates/CertificatesScreen.svelte'),
+    users: () => import('./lib/users/UsersScreen.svelte'),
+    audit: () => import('./lib/logs/AuditLogsScreen.svelte'),
+    logs: () => import('./lib/logs/RuntimeLogsScreen.svelte'),
+    settings: () => import('./lib/settings/SettingsScreen.svelte'),
+  } as const;
 
   const SCREENS: readonly Screen[] = [
     'dashboard',
@@ -41,7 +46,6 @@
   let session = $state<SessionBody | null>(null);
   let sessionReady = $state(false);
   let screen = $state<Screen>(typeof window !== 'undefined' ? screenFromHash() : 'dashboard');
-  let signedOutNotice = $state(false);
 
   function navigate(next: Screen) {
     screen = next;
@@ -59,7 +63,7 @@
       statusError =
         error instanceof RequestError
           ? error.message
-          : 'Tidak dapat menghubungi panel admin.';
+          : t('app.adminUnreachable');
     }
   }
 
@@ -91,7 +95,9 @@
   $effect(() => {
     api.onSessionLost(() => {
       session = null;
-      signedOutNotice = true;
+      toast.warning(t('app.sessionExpiredTitle'), {
+        description: t('app.sessionExpiredDesc'),
+      });
     });
   });
 
@@ -105,23 +111,14 @@
 
 {#if !sessionReady}
   <div class="flex min-h-dvh items-center justify-center bg-surface text-sm text-text-muted" role="status">
-    Memeriksa sesi…
+    {t('app.checkingSession')}
   </div>
 {:else if session === null}
-  {#if signedOutNotice}
-    <div
-      role="status"
-      class="mx-auto mt-4 max-w-md rounded-control border border-status-warning bg-status-warning-bg px-4 py-2.5 text-center text-sm text-status-warning"
-    >
-      Sesi berakhir atau dicabut. Masuk kembali untuk melanjutkan.
-    </div>
-  {/if}
   <LoginScreen
     {status}
     theme={themeState.value}
     onThemeChange={(next) => themeState.set(next)}
     onSignedIn={(next) => {
-      signedOutNotice = false;
       session = next;
       navigate('dashboard');
       void refreshStatus();
@@ -142,35 +139,38 @@
     onLogout={signOut}
   >
     <div class="space-y-6">
-      <ConnectionBanner {status} loadError={statusError} />
+      <ConnectionBanner {status} loadError={statusError} onRefresh={refreshStatus} />
 
-      {#if screen === 'dashboard'}
-        <DashboardScreen {status} onNavigate={navigate} />
-      {:else if screen === 'analytics'}
-        <AnalyticsScreen />
-      {:else if screen === 'hosts'}
-        <HostsScreen {status} role={session.role} onRevisionChanged={refreshStatus} />
-      {:else if screen === 'access-lists'}
-        <AccessListsScreen role={session.role} />
-      {:else if screen === 'certificates'}
-        <CertificatesScreen role={session.role} />
-      {:else if screen === 'users'}
-        <UsersScreen currentUserId={session.user_id} role={session.role} />
-      {:else if screen === 'audit'}
-        <AuditLogsScreen
-          servingRevision={status?.snapshot.serving_revision ?? null}
-          role={session.role}
-          onRevisionChanged={refreshStatus}
-        />
-      {:else if screen === 'logs'}
-        <RuntimeLogsScreen />
-      {:else if screen === 'settings'}
-        <SettingsScreen
-          role={session.role}
-          theme={themeState.value}
-          onThemeChange={(next) => themeState.set(next)}
-        />
-      {/if}
+      {#await screenLoaders[screen]()}
+        <p class="text-sm text-text-muted" role="status">{t('app.loadingPage')}</p>
+      {:then mod}
+        {@const ScreenComp = mod.default as any}
+        {#if screen === 'dashboard'}
+          <ScreenComp {status} onNavigate={navigate} />
+        {:else if screen === 'analytics'}
+          <ScreenComp />
+        {:else if screen === 'hosts'}
+          <ScreenComp {status} role={session.role} onRevisionChanged={refreshStatus} />
+        {:else if screen === 'access-lists' || screen === 'certificates'}
+          <ScreenComp role={session.role} />
+        {:else if screen === 'users'}
+          <ScreenComp currentUserId={session.user_id} role={session.role} />
+        {:else if screen === 'audit'}
+          <ScreenComp
+            servingRevision={status?.snapshot.serving_revision ?? null}
+            role={session.role}
+            onRevisionChanged={refreshStatus}
+          />
+        {:else if screen === 'logs'}
+          <ScreenComp />
+        {:else if screen === 'settings'}
+          <ScreenComp
+            role={session.role}
+            theme={themeState.value}
+            onThemeChange={(next: import('./lib/types').ThemePreference) => themeState.set(next)}
+          />
+        {/if}
+      {/await}
     </div>
   </AppShell>
 {/if}

@@ -3,8 +3,6 @@
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use bytes::Bytes;
-use http_body_util::Full;
 use hyper::header::{HeaderValue, LOCATION, ORIGIN, REFERER, USER_AGENT};
 use hyper::{HeaderMap, Response, StatusCode};
 use time::OffsetDateTime;
@@ -17,6 +15,7 @@ use crate::analytics::ua::parse_user_agent;
 use crate::analytics::AccessEvent;
 use crate::store::settings::UnknownHostBehavior;
 
+use super::error_page::ProxyBody;
 use super::{forward, ProxyState};
 
 /// Lightweight snapshot of request metadata captured before forwarding.
@@ -68,7 +67,8 @@ impl RequestMeta {
 
     /// Resolve the real client IP honoring `GRAVOXY_TRUSTED_PROXIES`.
     pub fn client_ip(&self, state: &ProxyState) -> std::net::IpAddr {
-        resolve_client_ip(self.peer.ip(), &self.headers, &state.trusted_proxies)
+        let trusted = state.runtime_policy.trusted_proxies();
+        resolve_client_ip(self.peer.ip(), &self.headers, &trusted)
     }
 }
 
@@ -182,7 +182,7 @@ pub fn emit(state: &ProxyState, meta: &RequestMeta, out: EmitOutcome<'_>) {
 }
 
 /// Apply the persisted `default_unknown_host` setting without hitting DB.
-pub fn unknown_host_response(state: &ProxyState, path_and_query: &str) -> (Response<Full<Bytes>>, &'static str) {
+pub fn unknown_host_response(state: &ProxyState, path_and_query: &str) -> (Response<ProxyBody>, &'static str) {
     let (behavior, redirect_url) = state.runtime_settings.unknown_host_action();
     match behavior {
         UnknownHostBehavior::Unavailable => (

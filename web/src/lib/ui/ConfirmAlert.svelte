@@ -7,6 +7,7 @@
     AlertDialogDescription,
     AlertDialogTitle,
   } from '@ui-sdk/svelte/alert-dialog';
+  import { t } from '../i18n/index.svelte';
   import Icons from './Icons.svelte';
 
   interface Props {
@@ -75,7 +76,7 @@
 
       <div class="gx-dialog-footer">
         <AlertDialogClose value="cancel" class="gx-btn-outline">
-          Batal
+          {t('common.cancel')}
         </AlertDialogClose>
         <AlertDialogClose
           value="confirm"

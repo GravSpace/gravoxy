@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use gravoxy_core::error::{Code, Error};
 use gravoxy_core::ids::RevisionId;
-use gravoxy_core::revision::diff_payloads;
+use gravoxy_core::revision::{diff_payloads, ProxyHost};
 use gravoxy_core::snapshot::Snapshot;
 use time::OffsetDateTime;
 
@@ -73,6 +73,42 @@ pub async fn create_revision(
     }
 }
 
+/// Dry-run validate a proposed host/stream revision without saving it (P0).
+pub async fn validate_revision(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<CreateRevisionBody>,
+) -> Response {
+    let auth = match require_session(&state, &Method::POST, &headers).await {
+        Ok(auth) => auth,
+        Err(err) => return err.into_response(),
+    };
+    if let Err(err) = auth.require_operator() {
+        return err.into_response();
+    }
+    let now = OffsetDateTime::now_utc();
+    let acls = match list_access_lists(&state.db).await {
+        Ok(list) => list,
+        Err(err) => return internal(err).into_response(),
+    };
+    let built = match build_payload_with_streams(&body.hosts, &body.streams, acls) {
+        Ok(p) => p,
+        Err(err) => return correlated(err, &auth.correlation).into_response(),
+    };
+    if let Err(err) = revalidate(&state, &built, now, &auth.correlation).await {
+        return err.into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "valid": true,
+            "host_count": built.hosts.len(),
+            "stream_count": built.streams.len(),
+        })),
+    )
+        .into_response()
+}
+
 pub async fn show_revision(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -112,21 +148,7 @@ pub async fn show_revision(
         .payload
         .hosts
         .iter()
-        .map(|host| {
-            serde_json::json!({
-                "hostname": host.hostname,
-                "host_type": host.host_type,
-                "upstream": host.upstream,
-                "load_balance": host.load_balance,
-                "redirect": host.redirect,
-                "access_list": host.access_list,
-                "websockets": host.websockets,
-                "block_exploits": host.block_exploits,
-                "certificate": host.certificate,
-                "force_https": host.force_https,
-                "enabled": host.enabled,
-            })
-        })
+        .map(host_detail_json)
         .collect();
 
     let body = serde_json::json!({
@@ -140,6 +162,36 @@ pub async fn show_revision(
         "diff": diff,
     });
     (StatusCode::OK, Json(body)).into_response()
+}
+
+pub(crate) fn host_detail_json(host: &ProxyHost) -> serde_json::Value {
+    let load_balance = host.load_balance.as_ref().map(|lb| {
+        serde_json::json!({
+            "strategy": lb.strategy,
+            "fail_cooldown_secs": lb.fail_cooldown_secs,
+            "targets": lb.targets.iter().map(|t| {
+                serde_json::json!({
+                    "upstream": t.upstream.to_string(),
+                    "weight": t.weight,
+                })
+            }).collect::<Vec<_>>(),
+        })
+    });
+    serde_json::json!({
+        "hostname": host.hostname,
+        "host_type": host.host_type,
+        "upstream": host.upstream.as_ref().map(ToString::to_string).unwrap_or_default(),
+        "load_balance": load_balance,
+        "redirect": host.redirect,
+        "access_list": host.access_list,
+        "websockets": host.websockets,
+        "block_exploits": host.block_exploits,
+        "certificate": host.certificate,
+        "force_https": host.force_https,
+        "hsts": host.hsts,
+        "custom_config": host.custom_config,
+        "enabled": host.enabled,
+    })
 }
 
 pub async fn list_revisions(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -217,7 +269,7 @@ pub async fn activate(
 
     state.streams.reconcile(
         candidate.streams.clone(),
-        std::sync::Arc::clone(&state.policy),
+        std::sync::Arc::clone(&state.runtime_policy),
         state.logs.clone(),
     );
 
@@ -310,7 +362,7 @@ pub async fn rollback(
 
     state.streams.reconcile(
         candidate.streams.clone(),
-        std::sync::Arc::clone(&state.policy),
+        std::sync::Arc::clone(&state.runtime_policy),
         state.logs.clone(),
     );
 

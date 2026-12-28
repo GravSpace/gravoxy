@@ -120,7 +120,7 @@ pub async fn upsert_access_list(
     for entry in input.auth_inputs {
         let username = entry.username.trim().to_string();
         let password_hash = match entry.password.as_deref().map(str::trim) {
-            Some(pw) if !pw.is_empty() => auth::hash_password(pw).map_err(internal_err)?,
+            Some(pw) if !pw.is_empty() => auth::hash_password_async(pw.to_string()).await.map_err(internal_err)?,
             _ => existing_list
                 .iter()
                 .find(|u| u.username == username)

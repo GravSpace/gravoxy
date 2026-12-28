@@ -1,6 +1,7 @@
 <script lang="ts">
   import * as api from '../api';
   import { RequestError } from '../api';
+  import { t } from '../i18n/index.svelte';
   import type { DashboardSummary, Screen, StatusBody } from '../types';
   import BentoStatTile from '../ui/BentoStatTile.svelte';
   import Icons from '../ui/Icons.svelte';
@@ -31,7 +32,7 @@
       loadError =
         error instanceof RequestError
           ? error.message
-          : 'Ringkasan dashboard tidak dapat dimuat.';
+          : t('dash.loadError');
     } finally {
       loading = false;
     }
@@ -44,18 +45,18 @@
 
 <section class="gx-enter space-y-5">
   <PageHeader
-    title="Dashboard"
-    subtitle="Ringkasan lalu lintas edge, status sertifikat TLS, dan kesehatan snapshot."
+    title={t('dash.title')}
+    subtitle={t('dash.subtitle')}
   >
     {#snippet actions()}
       <button type="button" onclick={() => onNavigate('analytics')} class="gx-btn-outline">
         <Icons name="activity" size={15} />
-        <span>Lihat Analytics</span>
+        <span>{t('dash.viewAnalytics')}</span>
       </button>
       {#if status?.snapshot.serving_revision}
-        <StatusBadge tone="success" label="Melayani" detail={status.snapshot.serving_revision} />
+        <StatusBadge tone="success" label={t('dash.serving')} detail={status.snapshot.serving_revision} />
       {:else}
-        <StatusBadge tone="warning" label="Belum ada snapshot aktif" />
+        <StatusBadge tone="warning" label={t('dash.noActiveSnapshot')} />
       {/if}
     {/snippet}
   </PageHeader>
@@ -65,43 +66,13 @@
       <p class="font-medium text-status-danger">{loadError}</p>
       <button type="button" onclick={load} class="gx-btn-outline mt-3 self-start">
         <Icons name="refresh" size={16} />
-        <span>Coba lagi</span>
+        <span>{t('common.retry')}</span>
       </button>
     </div>
   {:else if loading && !summary}
-    <p class="text-sm text-text-muted" role="status">Memuat ringkasan kontrol…</p>
+    <p class="text-sm text-text-muted" role="status">{t('dash.loading')}</p>
   {:else if summary}
     <div class="gx-bento">
-      <BentoStatTile
-        label="Proxy & LB"
-        value={summary.counts.proxy + summary.counts.load_balance}
-        meta="{summary.counts.proxy} proxy · {summary.counts.load_balance} LB"
-        icon="hosts"
-        onclick={() => onNavigate('hosts')}
-      />
-      <BentoStatTile
-        label="Redirect & 404"
-        value={summary.counts.redirect + summary.counts.not_found}
-        meta="{summary.counts.redirect} redirect · {summary.counts.not_found} 404"
-        icon="arrow-right"
-        onclick={() => onNavigate('hosts')}
-      />
-      <BentoStatTile
-        label="Streams & ACL"
-        value={summary.counts.streams}
-        meta="{summary.counts.access_lists} daftar akses aktif"
-        icon="global"
-        onclick={() => onNavigate('access-lists')}
-      />
-      <BentoStatTile
-        label="Sertifikat TLS"
-        value={summary.counts.certificates}
-        meta="{summary.expiring_certificates.length} mendekati kedaluwarsa"
-        icon="shield"
-        tone="accent"
-        onclick={() => onNavigate('certificates')}
-      />
-
       <div class="gx-bento-span-8 flex flex-col">
         <EdgeTopologyCard
           counts={summary.counts}
@@ -110,13 +81,50 @@
         />
       </div>
 
-      <div class="gx-bento-span-4 flex flex-col">
-        <RecentAuditCard events={summary.recent_audit} {onNavigate} />
+      <div class="gx-bento-span-4 grid grid-cols-2 gap-4">
+        <BentoStatTile
+          label={t('dash.tile.proxyLb')}
+          value={summary.counts.proxy + summary.counts.load_balance}
+          meta={t('dash.tile.proxyLbMeta', { proxy: summary.counts.proxy, lb: summary.counts.load_balance })}
+          icon="hosts"
+          span="auto"
+          onclick={() => onNavigate('hosts')}
+        />
+        <BentoStatTile
+          label={t('dash.tile.redirect404')}
+          value={summary.counts.redirect + summary.counts.not_found}
+          meta={t('dash.tile.redirect404Meta', { redirect: summary.counts.redirect, notFound: summary.counts.not_found })}
+          icon="arrow-right"
+          span="auto"
+          onclick={() => onNavigate('hosts')}
+        />
+        <BentoStatTile
+          label={t('dash.tile.streamsAcl')}
+          value={summary.counts.streams}
+          meta={t('dash.tile.streamsAclMeta', { count: summary.counts.access_lists })}
+          icon="global"
+          span="auto"
+          onclick={() => onNavigate('access-lists')}
+        />
+        <BentoStatTile
+          label={t('dash.tile.certs')}
+          value={summary.counts.certificates}
+          meta={t('dash.tile.certsExpiringMeta', { count: summary.expiring_certificates.length })}
+          icon="shield"
+          tone="accent"
+          featured
+          span="auto"
+          onclick={() => onNavigate('certificates')}
+        />
       </div>
 
       <DashboardTrafficCard traffic={summary.traffic_24h} {onNavigate} />
 
-      <div class="gx-bento-span-6 flex flex-col">
+      <div class="gx-bento-span-5 flex flex-col">
+        <RecentAuditCard events={summary.recent_audit} {onNavigate} />
+      </div>
+
+      <div class="gx-bento-span-12">
         <CertExpiryCard certificates={summary.expiring_certificates} {onNavigate} />
       </div>
     </div>

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
+  import { t } from '../i18n/index.svelte';
   import type { CertificateView, CredentialView, UserRole } from '../types';
-  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
   import Icons from '../ui/Icons.svelte';
@@ -35,6 +35,16 @@
   const expiringSoonCount = $derived(
     activeCerts.filter((c) => Date.parse(c.not_after) - Date.now() <= 30 * 86_400_000).length,
   );
+  const acmeCount = $derived(
+    activeCerts.filter((c) => c.provider.startsWith('letsencrypt')).length,
+  );
+  const originCaCount = $derived(
+    activeCerts.filter((c) => c.provider === 'cloudflare_origin').length,
+  );
+  const manualCount = $derived(
+    Math.max(0, activeCerts.length - acmeCount - originCaCount),
+  );
+  const certTotal = $derived(Math.max(1, activeCerts.length));
 
   async function load() {
     loading = true;
@@ -44,7 +54,9 @@
       certs = cRes.certificates;
       credentials = crRes.credentials;
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal memuat daftar sertifikat.';
+      const msg = err instanceof Error ? err.message : t('certs.loadError');
+      error = msg;
+      toast.error(msg);
     } finally {
       loading = false;
     }
@@ -61,9 +73,9 @@
       await api.revokeCertificate(revokeTarget.id);
       revokeTarget = null;
       await load();
-      toast.success('Sertifikat dicabut', { description: label });
+      toast.success(t('certs.revokedToast'), { description: label });
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal mencabut sertifikat.';
+      toast.error(err instanceof Error ? err.message : t('certs.revokeError'));
       revokeTarget = null;
     }
   }
@@ -80,21 +92,21 @@
 
 <section class="gx-enter space-y-6">
   <PageHeader
-    title="Certificates"
-    subtitle="Kelola sertifikat Manual PEM, Auto Let's Encrypt (HTTP-01 & DNS-01), dan Cloudflare Origin CA."
+    title={t('certs.title')}
+    subtitle={t('certs.subtitle')}
   >
     {#snippet actions()}
       {#if !readOnly}
         <button type="button" onclick={() => (credsOpen = true)} class="gx-btn-outline">
           <Icons name="key" size={16} />
-          <span>Kredensial Cloudflare ({credentials.length})</span>
+          <span>{t('certs.cfCredsBtn', { count: credentials.length })}</span>
         </button>
         <button type="button" onclick={() => (manualOpen = true)} class="gx-btn-outline">
-          <span>Impor manual</span>
+          <span>{t('certs.importManual')}</span>
         </button>
         <button type="button" onclick={() => (autoOpen = true)} class="gx-btn-primary">
           <Icons name="plus" size={16} />
-          <span>Terbitkan otomatis</span>
+          <span>{t('certs.issueAuto')}</span>
         </button>
       {/if}
     {/snippet}
@@ -103,40 +115,88 @@
   <InlineError messages={error ? [error] : []} />
 
   <div class="gx-bento">
-    <BentoStatTile label="Sertifikat aktif" value={activeCerts.length} meta="{certs.length - activeCerts.length} dicabut" icon="shield" tone="accent" />
-    <BentoStatTile label="Kedaluwarsa < 30h" value={expiringSoonCount} meta="Perlu pemantauan" icon="activity" tone={expiringSoonCount > 0 ? 'warning' : 'success'} />
-    <BentoStatTile label="Auto-renew" value={autoRenewCount} meta="ACME otomatis" icon="refresh" />
-    <BentoStatTile label="Kredensial DNS" value={credentials.length} meta="Cloudflare token/key" icon="key" onclick={readOnly ? undefined : () => (credsOpen = true)} />
+    <section class="gx-bento-tile gx-bento-tile-flush gx-bento-span-8 justify-between">
+      <div class="gx-bento-header px-5 py-4">
+        <div>
+          <h2 class="text-sm font-medium text-text">{t('certs.distTitle')}</h2>
+          <p class="mt-0.5 text-xs text-text-muted">{t('certs.distSub', { revoked: certs.length - activeCerts.length, autoRenew: autoRenewCount })}</p>
+        </div>
+        <span class="font-mono text-xs tabular-nums text-text-subtle">{t('certs.activeCount', { count: activeCerts.length })}</span>
+      </div>
+      <div class="gx-metric-strip">
+        <div class="gx-metric-cell">
+          <span class="text-xs text-text-muted">Let's Encrypt</span>
+          <span class="mt-2 text-2xl font-medium leading-none tabular-nums text-text">{acmeCount}</span>
+        </div>
+        <div class="gx-metric-cell">
+          <span class="text-xs text-text-muted">Origin CA</span>
+          <span class="mt-2 text-2xl font-medium leading-none tabular-nums text-text">{originCaCount}</span>
+        </div>
+        <div class="gx-metric-cell">
+          <span class="text-xs text-text-muted">Manual PEM</span>
+          <span class="mt-2 text-2xl font-medium leading-none tabular-nums text-text">{manualCount}</span>
+        </div>
+      </div>
+      <div class="border-t border-hairline px-5 py-3">
+        <div class="flex h-1.5 w-full gap-1 overflow-hidden rounded-full bg-surface-inset">
+          {#if activeCerts.length > 0}
+            {#if acmeCount > 0}
+              <div class="h-full rounded-full bg-accent" style="width: {Math.max(4, Math.round((acmeCount / certTotal) * 100))}%"></div>
+            {/if}
+            {#if originCaCount > 0}
+              <div class="h-full rounded-full bg-text-muted" style="width: {Math.max(4, Math.round((originCaCount / certTotal) * 100))}%"></div>
+            {/if}
+            {#if manualCount > 0}
+              <div class="h-full rounded-full bg-border" style="width: {Math.max(4, Math.round((manualCount / certTotal) * 100))}%"></div>
+            {/if}
+          {/if}
+        </div>
+      </div>
+    </section>
+
+    <section class="gx-bento-tile gx-bento-span-4 justify-between gap-4">
+      <span class="text-sm font-medium text-text">{t('certs.expiringSoon')}</span>
+      <p class="text-[1.75rem] font-medium leading-none tabular-nums tracking-[-0.025em] {expiringSoonCount > 0 ? 'text-status-warning' : 'text-text'}">
+        {expiringSoonCount}
+      </p>
+      <div class="flex items-center justify-between gap-2 border-t border-hairline pt-3 text-xs text-text-muted">
+        <span class="tabular-nums">{t('certs.cfCredCount', { count: credentials.length })}</span>
+        {#if !readOnly}
+          <button type="button" onclick={() => (credsOpen = true)} class="cursor-pointer font-medium text-accent hover:underline">
+            {t('certs.manage')}
+          </button>
+        {/if}
+      </div>
+    </section>
   </div>
 
   <section class="gx-card overflow-hidden">
-    <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
-      <div class="flex items-center gap-2">
-        <Icons name="shield" size={16} class="text-accent" />
-        <h2 class="text-base font-medium text-text">Sertifikat Tersimpan</h2>
-      </div>
-      <span class="gx-chip-mono tabular-nums">{certs.length} sertifikat</span>
+    <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+      <h2 class="text-sm font-medium text-text">{t('certs.storedTitle')}</h2>
+      <span class="font-mono text-xs tabular-nums text-text-subtle">{t('certs.certCount', { count: certs.length })}</span>
     </div>
 
     {#if loading}
-      <p class="p-5 text-sm text-text-muted">Memuat sertifikat…</p>
+      <p class="p-5 text-sm text-text-muted">{t('certs.loading')}</p>
     {:else if certs.length === 0}
       <EmptyState
         icon="shield"
-        title="Belum ada sertifikat TLS"
-        description="Terbitkan sertifikat otomatis via Let's Encrypt HTTP-01 / Cloudflare DNS-01, Cloudflare Origin CA, atau impor PEM manual."
+        title={t('certs.emptyTitle')}
+        description={t('certs.emptyDesc')}
+        actionLabel={readOnly ? undefined : t('certs.issueAuto')}
+        onAction={readOnly ? undefined : () => (autoOpen = true)}
       />
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div role="region" aria-label="Tabel sertifikat TLS" tabindex="0" class="gx-table-wrap">
+      <div role="region" aria-label={t('certs.tableAria')} tabindex="0" class="gx-table-wrap">
         <table class="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
-              <th scope="col" class="gx-th">Label & SAN</th>
-              <th scope="col" class="gx-th">Penyedia</th>
-              <th scope="col" class="gx-th">Berlaku hingga</th>
-              <th scope="col" class="gx-th">Status</th>
-              <th scope="col" class="gx-th text-right">Aksi</th>
+              <th scope="col" class="gx-th">{t('certs.colLabel')}</th>
+              <th scope="col" class="gx-th">{t('certs.colProvider')}</th>
+              <th scope="col" class="gx-th">{t('certs.colExpiry')}</th>
+              <th scope="col" class="gx-th">{t('certs.colStatus')}</th>
+              <th scope="col" class="gx-th text-right">{t('certs.colActions')}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-hairline">
@@ -152,7 +212,7 @@
                 <td class="gx-td text-text-muted">
                   <p>{providerLabel(cert.provider)}</p>
                   {#if cert.auto_renew}
-                    <p class="mt-0.5 text-xs text-status-success">Auto-renew aktif</p>
+                    <p class="mt-0.5 text-xs text-status-success">{t('certs.autoRenewActive')}</p>
                   {/if}
                 </td>
                 <td class="gx-td font-mono text-xs tabular-nums whitespace-nowrap text-text-muted">
@@ -161,7 +221,7 @@
                 <td class="gx-td">
                   <StatusBadge
                     tone={cert.revoked ? 'danger' : 'success'}
-                    label={cert.revoked ? 'Dicabut' : 'Aktif'}
+                    label={cert.revoked ? t('certs.revoked') : t('common.active')}
                     detail={cert.fingerprint_sha256}
                   />
                 </td>
@@ -172,7 +232,7 @@
                       onclick={() => (revokeTarget = cert)}
                       class="gx-btn-ghost-danger"
                     >
-                      Cabut
+                      {t('certs.revoke')}
                     </button>
                   {:else}
                     <span class="text-xs text-text-muted">—</span>
@@ -193,9 +253,9 @@
 
 <ConfirmAlert
   open={revokeTarget !== null}
-  title="Cabut Sertifikat TLS?"
-  body={revokeTarget ? `Sertifikat "${revokeTarget.label}" tidak dapat dipakai oleh aktivasi revisi baru setelah dicabut.` : ''}
-  confirmLabel="Cabut sertifikat"
+  title={t('certs.revokeTitle')}
+  body={revokeTarget ? t('certs.revokeBody', { label: revokeTarget.label }) : ''}
+  confirmLabel={t('certs.revokeConfirm')}
   danger
   onConfirm={confirmRevoke}
   onCancel={() => (revokeTarget = null)}

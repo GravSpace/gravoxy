@@ -23,7 +23,9 @@ struct HostView {
     block_exploits: bool,
     enabled: bool,
     force_https: bool,
+    hsts: bool,
     certificate: Option<String>,
+    custom_config: Option<String>,
     from_revision: String,
 }
 
@@ -55,7 +57,9 @@ pub async fn list_hosts(State(state): State<AppState>, headers: HeaderMap) -> Re
                     block_exploits: route.block_exploits,
                     enabled: true,
                     force_https: route.force_https,
+                    hsts: route.hsts,
                     certificate: route.certificate.as_ref().map(ToString::to_string),
+                    custom_config: route.custom_config.clone(),
                     from_revision: snapshot.revision.to_string(),
                 })
                 .collect(),

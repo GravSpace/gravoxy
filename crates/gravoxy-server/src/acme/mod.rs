@@ -4,6 +4,9 @@
 pub mod client;
 pub mod cloudflare;
 pub mod csr;
+mod renew;
+
+pub use renew::spawn_renewal_scheduler;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,15 +20,10 @@ use libsql::Connection;
 use reqwest::Client;
 use time::OffsetDateTime;
 
-use crate::store;
-use crate::store::certificates::{
-    insert_certificate_with_meta, list_certificate_records, record_renewal_error,
-    update_renewed_certificate,
-};
+use crate::store::certificates::{insert_certificate_with_meta, list_certificate_records};
 use crate::store::secrets::{load_secret_token, CredentialProvider};
 use crate::store::settings::{load_settings, AcmeDirectory};
 use crate::tls::{leaf_der_from_chain, parse_pem_pair, store_material};
-use crate::tls_listener::CertificateCache;
 
 use client::AcmeClient;
 use cloudflare::{
@@ -289,126 +287,6 @@ pub async fn issue_cloudflare_origin(
     Ok(cert)
 }
 
-/// Spawn background renewal loop checking certificates every 6 hours.
-pub fn spawn_renewal_scheduler(
-    db: Connection,
-    tls_dir: std::path::PathBuf,
-    secrets_dir: std::path::PathBuf,
-    challenges: ChallengeRegistry,
-    tls_cache: Arc<CertificateCache>,
-) {
-    tokio::spawn(async move {
-        loop {
-            if let Err(err) =
-                run_renewal_pass(&db, &tls_dir, &secrets_dir, &challenges, &tls_cache).await
-            {
-                tracing::warn!(error = %err, "certificate renewal pass failed");
-            }
-            tokio::time::sleep(renewal_interval()).await;
-        }
-    });
-}
-
-/// Six hours plus up to ten minutes of jitter, so instances restarted together
-/// do not all renew at the same instant.
-fn renewal_interval() -> Duration {
-    Duration::from_secs(6 * 3600 + jitter_secs(600))
-}
-
-fn jitter_secs(max: u64) -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| u64::from(elapsed.subsec_nanos()) % max.max(1))
-        .unwrap_or(0)
-}
-
-async fn run_renewal_pass(
-    db: &Connection,
-    tls_dir: &Path,
-    secrets_dir: &Path,
-    challenges: &ChallengeRegistry,
-    tls_cache: &CertificateCache,
-) -> Result<()> {
-    let settings = load_settings(db).await?;
-    if !settings.auto_renew_enabled {
-        return Ok(());
-    }
-    let threshold =
-        OffsetDateTime::now_utc() + time::Duration::days(i64::from(settings.renew_days_before_expiry));
-    for rec in list_certificate_records(db).await? {
-        if rec.revoked || !rec.auto_renew {
-            continue;
-        }
-        if let Some(raw) = rec.next_attempt_at.as_deref() {
-            if let Ok(next) =
-                OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339)
-            {
-                if next > OffsetDateTime::now_utc() {
-                    continue;
-                }
-            }
-        }
-        let Ok(expires) = OffsetDateTime::parse(
-            &rec.not_after,
-            &time::format_description::well_known::Rfc3339,
-        ) else {
-            continue;
-        };
-        if expires > threshold {
-            continue;
-        }
-        let mode = match rec.provider.as_str() {
-            "letsencrypt_http" => "http01",
-            "letsencrypt_dns_cloudflare" => "dns01_cloudflare",
-            _ => continue,
-        };
-        let cred = rec.credential_id.as_deref().and_then(|s| CredentialId::new(s).ok());
-        let Ok(cert_id) = CertificateId::new(rec.id.clone()) else { continue };
-
-        match execute_acme_flow(
-            db,
-            tls_dir,
-            secrets_dir,
-            challenges,
-            &cert_id,
-            &rec.label,
-            &rec.dns_names,
-            mode,
-            cred.as_ref(),
-        )
-        .await
-        {
-            Ok(updated) => {
-                tls_cache.forget(&cert_id);
-                let _ = update_renewed_certificate(db, &updated, OffsetDateTime::now_utc()).await;
-                let _ = store::record_audit(
-                    db,
-                    &store::AuditEntry {
-                        correlation_id: "acme-renew",
-                        actor: "system",
-                        action: "certificate.renew",
-                        outcome: "success",
-                        detail: &format!("certificate={cert_id}"),
-                        at: OffsetDateTime::now_utc(),
-                    },
-                )
-                .await;
-            }
-            Err(err) => {
-                let _ = record_renewal_error(
-                    db,
-                    &rec.id,
-                    &err.to_string(),
-                    OffsetDateTime::now_utc(),
-                )
-                .await;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Delete stored material for certificates already marked revoked.
 ///
 /// Covers a crash between committing the revocation and removing the files: a
@@ -480,6 +358,7 @@ pub async fn revoke_at_ca(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::store;
     use crate::store::certificates::insert_certificate_with_meta;
     use crate::tls::store_material;
 

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.svelte';
 import type { ThemePreference } from '../types';
 
 const STORAGE_KEY = 'gravoxy_theme';
@@ -61,9 +62,9 @@ export function createThemeState() {
       applyTheme(next);
     },
     label(theme: ThemePreference): string {
-      if (theme === 'light') return 'Terang';
-      if (theme === 'dark') return 'Gelap';
-      return 'Sistem';
+      if (theme === 'light') return t('theme.light');
+      if (theme === 'dark') return t('theme.dark');
+      return t('theme.system');
     },
   };
 }

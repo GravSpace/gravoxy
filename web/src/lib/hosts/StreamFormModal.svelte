@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Switch, SwitchThumb } from '@ui-sdk/svelte/switch';
+  import { t } from '../i18n/index.svelte';
   import type { StreamView } from '../types';
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
@@ -46,23 +47,23 @@
     const lp = Number(listenPort);
     const up = Number(upstreamPort);
     if (!Number.isInteger(lp) || lp < 1 || lp > 65535) {
-      errorMsg = 'Port publik harus antara 1 dan 65535.';
+      errorMsg = t('hosts.stream.errListenPort');
       return;
     }
     if (existingPorts.includes(lp)) {
-      errorMsg = `Port ${lp} sudah dipakai di draf stream.`;
+      errorMsg = t('hosts.stream.errPortDup', { port: lp });
       return;
     }
     if (!upstreamHost.trim()) {
-      errorMsg = 'Host tujuan wajib diisi.';
+      errorMsg = t('hosts.stream.errHostReq');
       return;
     }
     if (!Number.isInteger(up) || up < 1 || up > 65535) {
-      errorMsg = 'Port tujuan harus antara 1 dan 65535.';
+      errorMsg = t('hosts.stream.errUpstreamPort');
       return;
     }
     if (!tcp && !udp) {
-      errorMsg = 'Aktifkan minimal TCP atau UDP.';
+      errorMsg = t('hosts.stream.errProtocol');
       return;
     }
     onSave({
@@ -80,8 +81,8 @@
 <ModalShell
   bind:open
   icon="global"
-  title={editing ? 'Ubah Stream' : 'Tambah Stream TCP/UDP'}
-  description="Port publik harus diizinkan oleh GRAVOXY_STREAM_PORTS operator."
+  title={editing ? t('hosts.stream.editTitle') : t('hosts.stream.addTitle')}
+  description={t('hosts.stream.desc')}
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
@@ -91,37 +92,37 @@
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <div>
-        <label for="stream-listen" class="block text-sm font-medium">Port Publik</label>
+        <label for="stream-listen" class="block text-sm font-medium">{t('hosts.stream.listenPort')}</label>
         <input id="stream-listen" type="number" min="1" max="65535" bind:value={listenPort} class="gx-input mt-1 font-mono" />
       </div>
       <div>
-        <label for="stream-host" class="block text-sm font-medium">Host Tujuan</label>
+        <label for="stream-host" class="block text-sm font-medium">{t('hosts.stream.upstreamHost')}</label>
         <input id="stream-host" bind:value={upstreamHost} placeholder="10.0.0.20" class="gx-input mt-1 font-mono" />
       </div>
       <div>
-        <label for="stream-port" class="block text-sm font-medium">Port Tujuan</label>
+        <label for="stream-port" class="block text-sm font-medium">{t('hosts.stream.upstreamPort')}</label>
         <input id="stream-port" type="number" min="1" max="65535" bind:value={upstreamPort} class="gx-input mt-1 font-mono" />
       </div>
     </div>
 
     <div class="gx-switch-group">
       <div class="gx-switch-row">
-        <span class="text-sm font-medium">Protokol TCP</span>
-        <Switch bind:checked={tcp} aria-label="Protokol TCP"><SwitchThumb /></Switch>
+        <span class="text-sm font-medium">{t('hosts.stream.tcp')}</span>
+        <Switch bind:checked={tcp} aria-label={t('hosts.stream.tcp')}><SwitchThumb /></Switch>
       </div>
       <div class="gx-switch-row">
-        <span class="text-sm font-medium">Protokol UDP</span>
-        <Switch bind:checked={udp} aria-label="Protokol UDP"><SwitchThumb /></Switch>
+        <span class="text-sm font-medium">{t('hosts.stream.udp')}</span>
+        <Switch bind:checked={udp} aria-label={t('hosts.stream.udp')}><SwitchThumb /></Switch>
       </div>
       <div class="gx-switch-row">
-        <span class="text-sm font-medium">Aktifkan Stream</span>
-        <Switch bind:checked={enabled} aria-label="Aktifkan stream"><SwitchThumb /></Switch>
+        <span class="text-sm font-medium">{t('hosts.stream.enabled')}</span>
+        <Switch bind:checked={enabled} aria-label={t('hosts.stream.enabled')}><SwitchThumb /></Switch>
       </div>
     </div>
 
     <div class="gx-dialog-footer">
-      <button type="button" onclick={onClose} class="gx-btn-outline">Batal</button>
-      <button type="submit" class="gx-btn-primary">{editing ? 'Perbarui' : 'Tambahkan'}</button>
+      <button type="button" onclick={onClose} class="gx-btn-outline">{t('common.cancel')}</button>
+      <button type="submit" class="gx-btn-primary">{editing ? t('hosts.stream.updateBtn') : t('hosts.stream.addBtn')}</button>
     </div>
   </form>
 </ModalShell>

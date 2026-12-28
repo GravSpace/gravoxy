@@ -25,6 +25,10 @@
           const meta = document.querySelector('meta[name="color-scheme"]');
           if (meta) meta.content = pref === 'system' ? 'light dark' : pref;
         }
+        const loc = localStorage.getItem('gravoxy_locale');
+        if (loc === 'id' || loc === 'en') {
+          document.documentElement.lang = loc;
+        }
       } catch {}
     </script>
   </head>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { Screen, StatusBody, UserRole } from '../types';
   import type { IconName } from '../ui/iconsax-paths';
   import BrandMark from '../ui/BrandMark.svelte';
@@ -26,37 +27,37 @@
     items: readonly NavItem[];
   }
 
-  const groups: readonly NavGroup[] = [
+  const groups = $derived<readonly NavGroup[]>([
     {
-      label: 'Trafik & rute',
+      label: t('nav.group.traffic'),
       items: [
-        { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-        { id: 'hosts', label: 'Hosts', icon: 'hosts' },
+        { id: 'dashboard', label: t('nav.dashboard'), icon: 'dashboard' },
+        { id: 'hosts', label: t('nav.hosts'), icon: 'hosts' },
       ],
     },
     {
-      label: 'Keamanan',
+      label: t('nav.group.security'),
       items: [
-        { id: 'access-lists', label: 'Access Lists', icon: 'lock' },
-        { id: 'certificates', label: 'Certificates', icon: 'shield' },
+        { id: 'access-lists', label: t('nav.accessLists'), icon: 'lock' },
+        { id: 'certificates', label: t('nav.certificates'), icon: 'shield' },
       ],
     },
     {
-      label: 'Observabilitas',
+      label: t('nav.group.observability'),
       items: [
-        { id: 'analytics', label: 'Analytics', icon: 'activity' },
-        { id: 'audit', label: 'Audit Logs', icon: 'audit' },
-        { id: 'logs', label: 'Logs', icon: 'terminal' },
+        { id: 'analytics', label: t('nav.analytics'), icon: 'activity' },
+        { id: 'audit', label: t('nav.audit'), icon: 'audit' },
+        { id: 'logs', label: t('nav.logs'), icon: 'terminal' },
       ],
     },
     {
-      label: 'Sistem',
+      label: t('nav.group.system'),
       items: [
-        { id: 'users', label: 'Users', icon: 'users', adminOnly: true },
-        { id: 'settings', label: 'Settings', icon: 'settings' },
+        { id: 'users', label: t('nav.users'), icon: 'users', adminOnly: true },
+        { id: 'settings', label: t('nav.settings'), icon: 'settings' },
       ],
     },
-  ];
+  ]);
 
   const visibleGroups = $derived(
     groups
@@ -69,33 +70,30 @@
 </script>
 
 <div class="flex h-full flex-col">
-  <div class="flex h-14 shrink-0 items-center justify-between border-b border-hairline px-4">
+  <div class="flex h-13 shrink-0 items-center justify-between border-b border-hairline px-4">
     <button
       type="button"
       onclick={() => onNavigate('dashboard')}
-      class="inline-flex min-h-11 items-center gap-2.5 rounded-control px-1 text-left transition-opacity hover:opacity-85"
+      class="inline-flex min-h-10 items-center gap-2.5 rounded-control px-0.5 text-left transition-opacity hover:opacity-85"
     >
-      <BrandMark size={28} />
-      <span class="flex flex-col">
-        <span class="text-sm font-semibold leading-none tracking-tight text-text">Gravoxy</span>
-        <span class="mt-0.5 text-[11px] leading-none text-text-muted">Control Plane</span>
-      </span>
+      <BrandMark size={24} />
+      <span class="text-sm font-semibold leading-none tracking-tight text-text">Gravoxy</span>
     </button>
 
     {#if status?.version}
-      <span class="font-mono text-[11px] text-text-muted">v{status.version}</span>
+      <span class="font-mono text-[11px] tabular-nums text-text-subtle">v{status.version}</span>
     {/if}
   </div>
 
   <nav
     id={navId}
-    aria-label="Navigasi utama"
+    aria-label={t('shell.primaryNav')}
     class="flex-1 overflow-y-auto px-3 py-4"
   >
-    <div class="space-y-5">
+    <div class="space-y-6">
       {#each visibleGroups as group (group.label)}
         <div>
-          <p class="px-2.5 pb-1.5 text-xs font-medium text-text-muted">
+          <p class="px-2.5 pb-1.5 text-[11px] font-medium text-text-subtle">
             {group.label}
           </p>
           <ul class="space-y-0.5">
@@ -106,11 +104,11 @@
                   type="button"
                   onclick={() => onNavigate(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  class="flex min-h-11 w-full items-center gap-2.5 rounded-control border px-2.5 text-left text-sm font-medium transition-colors duration-150 {active
-                    ? 'border-hairline bg-surface-raised text-text shadow-[var(--token-card-shadow)]'
-                    : 'border-transparent text-text-muted hover:bg-surface-inset hover:text-text'}"
+                  class="flex min-h-11 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-[13px] font-medium transition-colors duration-150 lg:min-h-[2.125rem] {active
+                    ? 'bg-surface-inset text-text'
+                    : 'text-text-muted hover:bg-surface-inset/50 hover:text-text'}"
                 >
-                  <Icons name={item.icon} size={16} class={active ? 'text-accent' : 'text-text-muted'} />
+                  <Icons name={item.icon} size={15} class={active ? 'text-accent' : 'text-text-subtle'} />
                   <span class="truncate">{item.label}</span>
                 </button>
               </li>
@@ -122,24 +120,24 @@
   </nav>
 
   {#if status}
-    <div class="shrink-0 border-t border-hairline p-3">
+    <div class="shrink-0 border-t border-hairline px-3 py-2.5">
       <button
         type="button"
         onclick={() => onNavigate('hosts')}
-        class="flex min-h-11 w-full items-center justify-between gap-2 rounded-control border border-hairline bg-surface-raised px-3 text-left text-xs transition-colors hover:border-border"
+        class="flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 text-left text-xs transition-colors hover:bg-surface-inset/60"
       >
         <span class="inline-flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
-            class="size-2 shrink-0 rounded-full {status.snapshot.ready
+            class="size-1.5 shrink-0 rounded-full {status.snapshot.ready
               ? 'bg-status-success'
               : 'bg-status-warning'}"
           ></span>
-          <span class="truncate font-medium text-text">
-            {status.snapshot.ready ? 'Snapshot aktif' : 'Belum aktif'}
+          <span class="truncate font-medium text-text-muted">
+            {status.snapshot.ready ? t('shell.snapshotActive') : t('shell.snapshotInactive')}
           </span>
         </span>
-        <span class="shrink-0 font-mono text-xs text-text-muted">
+        <span class="shrink-0 font-mono text-[11px] tabular-nums text-text-subtle">
           {status.snapshot.serving_revision ? status.snapshot.serving_revision.slice(0, 8) : '—'}
         </span>
       </button>

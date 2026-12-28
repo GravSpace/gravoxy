@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gravoxy_core::stream::StreamRoute;
-use gravoxy_core::UpstreamPolicy;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+
+use crate::runtime_policy::RuntimePolicy;
 
 use super::forward::resolve_and_check;
 use super::log_sink::LogSink;
@@ -30,7 +31,7 @@ impl StreamSupervisor {
     pub fn reconcile(
         &self,
         routes: Vec<StreamRoute>,
-        policy: Arc<UpstreamPolicy>,
+        runtime_policy: Arc<RuntimePolicy>,
         logs: LogSink,
     ) {
         let prev = self.active.lock().ok().and_then(|mut g| g.take());
@@ -51,7 +52,7 @@ impl StreamSupervisor {
             if route.tcp {
                 handles.push(tokio::spawn(run_tcp_stream(
                     route.clone(),
-                    Arc::clone(&policy),
+                    Arc::clone(&runtime_policy),
                     logs.clone(),
                     stop_rx.clone(),
                 )));
@@ -59,7 +60,7 @@ impl StreamSupervisor {
             if route.udp {
                 handles.push(tokio::spawn(run_udp_stream(
                     route,
-                    Arc::clone(&policy),
+                    Arc::clone(&runtime_policy),
                     logs.clone(),
                     stop_rx.clone(),
                 )));
@@ -85,7 +86,7 @@ impl StreamSupervisor {
 
 async fn run_tcp_stream(
     route: StreamRoute,
-    policy: Arc<UpstreamPolicy>,
+    runtime_policy: Arc<RuntimePolicy>,
     logs: LogSink,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -97,32 +98,43 @@ async fn run_tcp_stream(
             return;
         }
     };
+    let conn_limit = Arc::new(tokio::sync::Semaphore::new(1024));
     logs.record("stream", "info", &format!("stream tcp listening on :{}", route.listen_port));
 
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let Ok((mut inbound, peer)) = accepted else { continue };
+                let Ok(permit) = Arc::clone(&conn_limit).try_acquire_owned() else {
+                    logs.record("stream", "warn", &format!("stream tcp :{} connection cap reached (peer={peer})", route.listen_port));
+                    continue;
+                };
                 let route = route.clone();
-                let policy = Arc::clone(&policy);
+                let runtime_policy = Arc::clone(&runtime_policy);
                 let logs = logs.clone();
                 tokio::spawn(async move {
-                    if resolve_and_check(&policy, &route.upstream_host, route.upstream_port)
-                        .await
-                        .is_err()
-                    {
-                        logs.record("stream", "warn", &format!("stream tcp :{} upstream denied", route.listen_port));
+                    let _permit = permit;
+                    let policy = runtime_policy.upstream_policy();
+                    let Ok(addrs) =
+                        resolve_and_check(&policy, &route.upstream_host, route.upstream_port).await
+                    else {
+                        logs.record("stream", "warn", &format!("stream tcp :{} upstream denied (peer={peer})", route.listen_port));
                         return;
-                    }
-                    let target = format!("{}:{}", route.upstream_host, route.upstream_port);
+                    };
+                    let Some(&target_addr) = addrs.first() else {
+                        return;
+                    };
                     let Ok(Ok(mut outbound)) = tokio::time::timeout(
                         Duration::from_secs(10),
-                        TcpStream::connect(&target),
+                        TcpStream::connect(target_addr),
                     ).await else {
                         return;
                     };
-                    let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
-                    let _ = peer;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(300),
+                        tokio::io::copy_bidirectional(&mut inbound, &mut outbound),
+                    ).await;
+                    tracing::debug!(port = route.listen_port, %peer, "tcp stream closed");
                 });
             }
             _ = stop.changed() => {
@@ -134,9 +146,11 @@ async fn run_tcp_stream(
     }
 }
 
+type UdpPeerMap = Arc<Mutex<HashMap<SocketAddr, (Arc<UdpSocket>, Instant)>>>;
+
 async fn run_udp_stream(
     route: StreamRoute,
-    policy: Arc<UpstreamPolicy>,
+    runtime_policy: Arc<RuntimePolicy>,
     logs: LogSink,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -146,35 +160,48 @@ async fn run_udp_stream(
         return;
     };
     let sock = Arc::new(sock);
-    let peers: Arc<Mutex<HashMap<SocketAddr, Arc<UdpSocket>>>> =
-        Arc::new(Mutex::new(HashMap::new()));
+    let peers: UdpPeerMap = Arc::new(Mutex::new(HashMap::new()));
     let mut buf = vec![0u8; 65_535];
 
     loop {
         tokio::select! {
             recv = sock.recv_from(&mut buf) => {
                 let Ok((n, peer)) = recv else { continue };
-                if resolve_and_check(&policy, &route.upstream_host, route.upstream_port)
-                    .await
-                    .is_err()
-                {
-                    continue;
-                }
-                let existing = peers.lock().ok().and_then(|m| m.get(&peer).cloned());
+                let existing = peers.lock().ok().and_then(|mut m| {
+                    let entry = m.get_mut(&peer)?;
+                    if entry.1.elapsed() > Duration::from_secs(60) {
+                        m.remove(&peer);
+                        return None;
+                    }
+                    entry.1 = Instant::now();
+                    Some(Arc::clone(&entry.0))
+                });
                 let up_sock = if let Some(s) = existing {
                     s
                 } else {
+                    let policy = runtime_policy.upstream_policy();
+                    let Ok(addrs) =
+                        resolve_and_check(&policy, &route.upstream_host, route.upstream_port).await
+                    else {
+                        continue;
+                    };
+                    let Some(&target_addr) = addrs.first() else { continue };
                     let Ok(s) = UdpSocket::bind("0.0.0.0:0").await else { continue };
-                    let target = format!("{}:{}", route.upstream_host, route.upstream_port);
-                    if s.connect(&target).await.is_err() {
+                    if s.connect(target_addr).await.is_err() {
                         continue;
                     }
                     let s = Arc::new(s);
                     if let Ok(mut guard) = peers.lock() {
-                        if guard.len() > 256 {
-                            guard.clear();
+                        if guard.len() >= 256 {
+                            if let Some(oldest_peer) = guard
+                                .iter()
+                                .min_by_key(|(_, (_, seen))| *seen)
+                                .map(|(addr, _)| *addr)
+                            {
+                                guard.remove(&oldest_peer);
+                            }
                         }
-                        guard.insert(peer, Arc::clone(&s));
+                        guard.insert(peer, (Arc::clone(&s), Instant::now()));
                     }
                     let down = Arc::clone(&sock);
                     let up = Arc::clone(&s);

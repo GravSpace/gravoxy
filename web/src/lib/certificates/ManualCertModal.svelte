@@ -3,6 +3,7 @@
   import { Input } from '@ui-sdk/svelte/input';
   import { Textarea } from '@ui-sdk/svelte/textarea';
   import * as api from '../api';
+  import { t } from '../i18n/index.svelte';
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
   import SelectField from '../ui/SelectField.svelte';
@@ -40,12 +41,12 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     const errs: string[] = [];
-    if (!label.trim()) errs.push('Label sertifikat wajib diisi.');
+    if (!label.trim()) errs.push(t('certs.auto.errLabel'));
     if (!certificatePem.includes('-----BEGIN CERTIFICATE-----')) {
-      errs.push('Certificate PEM harus memuat blok PEM sertifikat yang valid.');
+      errs.push(t('certs.manual.errCertPem'));
     }
     if (!keyPem.includes('-----BEGIN') || !keyPem.includes('PRIVATE KEY-----')) {
-      errs.push('Private Key PEM harus memuat blok PEM private key yang valid.');
+      errs.push(t('certs.manual.errKeyPem'));
     }
     if (errs.length > 0) {
       errors = errs;
@@ -64,7 +65,7 @@
       await onImported();
       onClose();
     } catch (err) {
-      errors = [err instanceof Error ? err.message : 'Gagal mengimpor sertifikat.'];
+      errors = [err instanceof Error ? err.message : t('certs.manual.errImport')];
     } finally {
       saving = false;
     }
@@ -74,8 +75,8 @@
 <ModalShell
   bind:open
   icon="shield"
-  title="Impor Sertifikat Manual / Cloudflare Origin PEM"
-  description="Private key disimpan terpisah di direktori rahasia dengan izin 0600 dan tidak pernah dikirim ulang ke browser."
+  title={t('certs.manual.title')}
+  description={t('certs.manual.desc')}
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
@@ -85,11 +86,11 @@
 
     <div class="grid gap-3 sm:grid-cols-2">
       <Field>
-        <FieldLabel for="cert-label" class="block text-sm font-medium">Label Sertifikat</FieldLabel>
+        <FieldLabel for="cert-label" class="block text-sm font-medium">{t('certs.manual.label')}</FieldLabel>
         <Input id="cert-label" bind:value={label} placeholder="app.example.com" class="gx-input mt-1" />
       </Field>
       <div>
-        <label for="cert-provider" class="block text-sm font-medium">Sumber / Tipe</label>
+        <label for="cert-provider" class="block text-sm font-medium">{t('certs.manual.source')}</label>
         <div class="mt-1">
           <SelectField
             id="cert-provider"
@@ -102,7 +103,7 @@
     </div>
 
     <Field>
-      <FieldLabel for="cert-pem" class="block text-sm font-medium">Certificate Chain PEM</FieldLabel>
+      <FieldLabel for="cert-pem" class="block text-sm font-medium">{t('certs.manual.chain')}</FieldLabel>
       <Textarea
         id="cert-pem"
         bind:value={certificatePem}
@@ -113,7 +114,7 @@
     </Field>
 
     <Field>
-      <FieldLabel for="cert-key" class="block text-sm font-medium">Private Key PEM (PKCS#8)</FieldLabel>
+      <FieldLabel for="cert-key" class="block text-sm font-medium">{t('certs.manual.key')}</FieldLabel>
       <Textarea
         id="cert-key"
         bind:value={keyPem}
@@ -122,14 +123,14 @@
         class="gx-input mt-1 min-h-24 p-3 font-mono text-xs"
       />
       <FieldDescription class="mt-1 text-xs text-text-muted">
-        Pastikan sertifikat berstatus valid dan sesuai hostname target.
+        {t('certs.manual.hint')}
       </FieldDescription>
     </Field>
 
     <div class="gx-dialog-footer">
-      <button type="button" onclick={onClose} class="gx-btn-outline">Batal</button>
+      <button type="button" onclick={onClose} class="gx-btn-outline">{t('common.cancel')}</button>
       <button type="submit" disabled={saving} class="gx-btn-primary">
-        {saving ? 'Mengimpor…' : 'Impor Sertifikat'}
+        {saving ? t('certs.manual.submitting') : t('certs.manual.submit')}
       </button>
     </div>
   </form>

@@ -117,6 +117,13 @@ impl LbRuntime {
         }
     }
 
+    /// Clear cooldown state once an active health probe succeeds.
+    pub fn clear_failed(&self, authority: &str) {
+        if let Ok(mut map) = self.cooldown.lock() {
+            map.remove(authority);
+        }
+    }
+
     fn active_count(&self, authority: &str) -> usize {
         self.active
             .lock()

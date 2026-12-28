@@ -27,7 +27,12 @@
     box-shadow: var(--token-card-shadow);
     padding: 1.25rem;
     transition: border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
-      background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .gx-bento-tile-compact {
+    padding: 1rem 1.25rem;
   }
 
   .gx-bento-tile-flush {
@@ -41,8 +46,69 @@
   }
 
   .gx-bento-tile-accent {
-    border-color: color-mix(in srgb, var(--token-accent) 32%, var(--token-hairline));
+    border-color: color-mix(in srgb, var(--token-accent) 28%, var(--token-hairline));
     background: var(--token-accent-soft);
+  }
+
+  .gx-bento-tile-hero {
+    border-color: var(--token-hairline);
+    background: var(--token-surface-raised);
+    box-shadow: var(--token-card-shadow);
+  }
+
+  .gx-metric-strip {
+    display: grid;
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+    border-top: 1px solid var(--token-hairline);
+  }
+
+  @media (min-width: 640px) {
+    .gx-metric-strip {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .gx-metric-cell + .gx-metric-cell {
+      border-top: 0;
+      border-left: 1px solid var(--token-hairline);
+    }
+  }
+
+  .gx-metric-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 0.9375rem 1.25rem;
+    text-align: left;
+    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .gx-metric-cell + .gx-metric-cell {
+    border-top: 1px solid var(--token-hairline);
+  }
+
+  .gx-metric-cell-btn {
+    cursor: pointer;
+  }
+
+  .gx-metric-cell-btn:hover {
+    background: color-mix(in srgb, var(--token-surface-inset) 48%, transparent);
+  }
+
+  .gx-metric-cell-active {
+    background: var(--token-accent-soft);
+  }
+
+  .gx-bento-tile-interactive {
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .gx-bento-tile-interactive:hover {
+    border-color: color-mix(in srgb, var(--token-text) 22%, var(--token-hairline));
+    background: color-mix(in srgb, var(--token-surface-inset) 55%, var(--token-surface-raised));
+  }
+
+  .gx-bento-tile-interactive:active {
+    transform: scale(0.99);
   }
 
   .gx-bento-header {
@@ -51,6 +117,25 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+  }
+
+  .gx-bento-icon-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    border-radius: 8px;
+    border: 1px solid var(--token-hairline);
+    background: var(--token-surface-inset);
+    color: var(--token-text-muted);
+  }
+
+  .gx-bento-icon-box-accent {
+    border-color: var(--token-hairline);
+    background: var(--token-surface-inset);
+    color: var(--token-text-muted);
   }
 
   .gx-bento-bar-track {
@@ -98,9 +183,7 @@
   }
 
   @media (min-width: 768px) {
-    .gx-bento-span-3 {
-      grid-column: span 3 / span 3;
-    }
+    .gx-bento-span-3,
     .gx-bento-span-4 {
       grid-column: span 3 / span 3;
     }
@@ -134,6 +217,48 @@
     }
     .gx-bento-span-12 {
       grid-column: span 12 / span 12;
+    }
+  }
+
+  .gx-auth-stage {
+    position: relative;
+    isolation: isolate;
+    background-color: var(--token-surface);
+  }
+
+  .gx-auth-stage::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--token-text) 14%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 24px 24px;
+    opacity: 0.36;
+    mask-image: radial-gradient(ellipse 76% 72% at 50% 48%, #000 35%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 76% 72% at 50% 48%, #000 35%, transparent 100%);
+  }
+
+  .gx-auth-icon-seg [data-slot="segmented-control-item"] {
+    min-width: 2.25rem;
+    justify-content: center;
+    padding-inline: 0.5rem;
+  }
+
+  @media (min-width: 640px) {
+    .gx-auth-seg [data-slot="segmented-control-item"] {
+      min-height: 2rem;
+      padding-block: 0.25rem;
+      padding-inline: 0.625rem;
+    }
+
+    .gx-auth-icon-seg [data-slot="segmented-control-item"] {
+      min-height: 2rem;
+      min-width: 2rem;
+      padding: 0.25rem;
     }
   }
 }

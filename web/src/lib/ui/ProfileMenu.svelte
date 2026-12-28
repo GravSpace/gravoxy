@@ -10,6 +10,7 @@
     MenuSeparator,
     MenuTrigger,
   } from '@ui-sdk/svelte/menu';
+  import { getLocale, isLocale, LOCALE_OPTIONS, setLocale, t } from '../i18n/index.svelte';
   import type { ThemePreference, UserRole } from '../types';
   import Icons from './Icons.svelte';
 
@@ -24,15 +25,15 @@
 
   let { displayName, email, role, theme, onThemeChange, onLogout }: Props = $props();
 
-  const themeOptions: readonly {
+  const themeOptions = $derived<readonly {
     value: ThemePreference;
     label: string;
     icon: 'monitor' | 'sun' | 'moon';
-  }[] = [
-    { value: 'system', label: 'Sistem', icon: 'monitor' },
-    { value: 'light', label: 'Terang', icon: 'sun' },
-    { value: 'dark', label: 'Gelap', icon: 'moon' },
-  ];
+  }[]>([
+    { value: 'system', label: t('theme.system'), icon: 'monitor' },
+    { value: 'light', label: t('theme.light'), icon: 'sun' },
+    { value: 'dark', label: t('theme.dark'), icon: 'moon' },
+  ]);
 
   const initials = $derived(
     displayName
@@ -44,9 +45,9 @@
   );
 
   function roleLabel(value: UserRole): string {
-    if (value === 'admin') return 'Admin';
-    if (value === 'operator') return 'Operator';
-    return 'Viewer';
+    if (value === 'admin') return t('role.admin');
+    if (value === 'operator') return t('role.operator');
+    return t('role.viewer');
   }
 </script>
 
@@ -56,7 +57,7 @@
   }}
 >
   <MenuTrigger
-    aria-label="Menu akun {displayName}"
+    aria-label={t('profile.menuLabel', { name: displayName })}
     class="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-control border border-hairline bg-surface-raised px-2.5 text-left text-sm text-text transition-colors hover:border-border hover:bg-surface-inset data-[open]:border-border"
   >
     <span
@@ -86,7 +87,7 @@
         }
       }}
     >
-      <MenuGroupLabel>Tema tampilan</MenuGroupLabel>
+      <MenuGroupLabel>{t('profile.displayTheme')}</MenuGroupLabel>
       {#each themeOptions as opt (opt.value)}
         <MenuRadioItem value={opt.value} label={opt.label}>
           <span class="inline-flex items-center gap-2.5">
@@ -102,8 +103,32 @@
 
     <MenuSeparator />
 
+    <MenuRadioGroup
+      value={getLocale()}
+      onValueChange={(next) => {
+        if (isLocale(next)) {
+          setLocale(next);
+        }
+      }}
+    >
+      <MenuGroupLabel>{t('profile.language')}</MenuGroupLabel>
+      {#each LOCALE_OPTIONS as opt (opt.value)}
+        <MenuRadioItem value={opt.value} label={opt.label}>
+          <span class="inline-flex items-center gap-2.5">
+            <span class="font-mono text-[11px] text-text-muted">{opt.short}</span>
+            <span>{opt.label}</span>
+          </span>
+          <MenuItemIndicator>
+            <Icons name="check" size={15} />
+          </MenuItemIndicator>
+        </MenuRadioItem>
+      {/each}
+    </MenuRadioGroup>
+
+    <MenuSeparator />
+
     <MenuItem value="logout" destructive class="gx-menu-danger">
-      <span>Keluar</span>
+      <span>{t('profile.logout')}</span>
       <Icons name="login" size={15} />
     </MenuItem>
   </MenuContent>

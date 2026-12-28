@@ -3,29 +3,30 @@
   import { Input } from '@ui-sdk/svelte/input';
   import { Switch, SwitchThumb } from '@ui-sdk/svelte/switch';
   import * as api from '../api';
+  import { t } from '../i18n/index.svelte';
   import type { UserRole, UserView } from '../types';
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
   import PasswordField from '../ui/PasswordField.svelte';
   import SelectField from '../ui/SelectField.svelte';
 
-  const roleOptions = [
+  const roleOptions = $derived([
     {
       value: 'admin',
-      label: 'Admin',
-      description: 'Akses penuh termasuk Users & Settings',
+      label: t('role.admin'),
+      description: t('users.modal.roleAdminDesc'),
     },
     {
       value: 'operator',
-      label: 'Operator',
-      description: 'Kelola Hosts, Access Lists, Sertifikat',
+      label: t('role.operator'),
+      description: t('users.modal.roleOperatorDesc'),
     },
     {
       value: 'viewer',
-      label: 'Viewer',
-      description: 'Hanya baca (Read-only)',
+      label: t('role.viewer'),
+      description: t('users.modal.roleViewerDesc'),
     },
-  ];
+  ]);
 
   interface Props {
     open: boolean;
@@ -58,10 +59,10 @@
 
   const modalTitle = $derived(
     mode === 'create'
-      ? 'Tambah User Baru'
+      ? t('users.modal.createTitle')
       : mode === 'password'
-        ? `Reset Password: ${target?.email ?? ''}`
-        : `Edit User: ${target?.email ?? ''}`,
+        ? t('users.modal.resetTitle', { email: target?.email ?? '' })
+        : t('users.modal.editTitle', { email: target?.email ?? '' }),
   );
 
   async function submit(event: SubmitEvent) {
@@ -69,11 +70,11 @@
     const errs: string[] = [];
 
     if (mode !== 'password') {
-      if (!email.trim() || !email.includes('@')) errs.push('Masukkan alamat email yang valid.');
-      if (!displayName.trim()) errs.push('Nama tampilan wajib diisi.');
+      if (!email.trim() || !email.includes('@')) errs.push(t('users.modal.errEmail'));
+      if (!displayName.trim()) errs.push(t('users.modal.errName'));
     }
     if ((mode === 'create' || mode === 'password') && password.length < 12) {
-      errs.push('Password minimal 12 karakter.');
+      errs.push(t('users.modal.errPwMin'));
     }
     if (errs.length > 0) {
       errors = errs;
@@ -103,7 +104,7 @@
       await onSaved();
       onClose();
     } catch (err) {
-      errors = [err instanceof Error ? err.message : 'Gagal menyimpan data user.'];
+      errors = [err instanceof Error ? err.message : t('users.modal.errSave')];
     } finally {
       saving = false;
     }
@@ -114,7 +115,7 @@
   bind:open
   icon="users"
   title={modalTitle}
-  description={mode === 'password' ? 'Mengubah password juga mencabut semua sesi aktif user tersebut.' : undefined}
+  description={mode === 'password' ? t('users.modal.resetDesc') : undefined}
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
@@ -124,17 +125,17 @@
 
     {#if mode !== 'password'}
       <Field>
-        <FieldLabel for="user-email" class="block text-sm font-medium">Email</FieldLabel>
+        <FieldLabel for="user-email" class="block text-sm font-medium">{t('users.modal.email')}</FieldLabel>
         <Input id="user-email" type="email" bind:value={email} placeholder="ops@company.com" class="gx-input mt-1" />
       </Field>
 
       <Field>
-        <FieldLabel for="user-name" class="block text-sm font-medium">Nama Tampilan</FieldLabel>
-        <Input id="user-name" bind:value={displayName} placeholder="Nama Operator" class="gx-input mt-1" />
+        <FieldLabel for="user-name" class="block text-sm font-medium">{t('users.modal.displayName')}</FieldLabel>
+        <Input id="user-name" bind:value={displayName} placeholder={t('users.modal.displayNamePlaceholder')} class="gx-input mt-1" />
       </Field>
 
       <div>
-        <label for="user-role" class="block text-sm font-medium">Peran (Role)</label>
+        <label for="user-role" class="block text-sm font-medium">{t('users.modal.role')}</label>
         <div class="mt-1">
           <SelectField
             id="user-role"
@@ -150,10 +151,10 @@
       <div class="gx-switch-group">
         <div class="gx-switch-row">
           <div>
-            <p class="text-sm font-medium">Nonaktifkan Akun</p>
-            <p class="text-xs text-text-muted">Mencabut sesi aktif dan menolak login baru</p>
+            <p class="text-sm font-medium">{t('users.modal.disableTitle')}</p>
+            <p class="text-xs text-text-muted">{t('users.modal.disableDesc')}</p>
           </div>
-          <Switch checked={disabled} onCheckedChange={(v) => (disabled = v)} aria-label="Nonaktifkan user">
+          <Switch checked={disabled} onCheckedChange={(v) => (disabled = v)} aria-label={t('users.modal.disableAria')}>
             <SwitchThumb />
           </Switch>
         </div>
@@ -162,21 +163,21 @@
 
     {#if mode === 'create' || mode === 'password'}
       <Field>
-        <FieldLabel for="user-password" class="block text-sm font-medium">Password Baru</FieldLabel>
+        <FieldLabel for="user-password" class="block text-sm font-medium">{t('users.modal.newPassword')}</FieldLabel>
         <PasswordField
           id="user-password"
           bind:value={password}
           autoComplete="new-password"
-          toggleLabel="Lihat atau sembunyikan password"
+          toggleLabel={t('users.modal.togglePassword')}
         />
-        <FieldDescription class="mt-1 text-xs text-text-muted">Minimal 12 karakter.</FieldDescription>
+        <FieldDescription class="mt-1 text-xs text-text-muted">{t('users.modal.passwordHint')}</FieldDescription>
       </Field>
     {/if}
 
     <div class="gx-dialog-footer">
-      <button type="button" onclick={onClose} class="gx-btn-outline">Batal</button>
+      <button type="button" onclick={onClose} class="gx-btn-outline">{t('common.cancel')}</button>
       <button type="submit" disabled={saving} class="gx-btn-primary">
-        {saving ? 'Menyimpan…' : mode === 'password' ? 'Reset Password' : 'Simpan User'}
+        {saving ? t('users.modal.saving') : mode === 'password' ? t('users.modal.submitReset') : t('users.modal.submitSave')}
       </button>
     </div>
   </form>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { DashboardSummary, Screen } from '../types';
   import Icons from '../ui/Icons.svelte';
 
@@ -26,16 +27,16 @@
   }
 </script>
 
-<section class="gx-card p-6">
+<section class="gx-bento-tile gx-bento-tile-hero h-full justify-between p-6">
   <div class="flex flex-wrap items-start justify-between gap-3">
     <div>
-      <h2 class="text-base font-medium text-text">Aliran Paket Edge</h2>
+      <h2 class="text-base font-medium text-text">{t('dash.edge.title')}</h2>
       <p class="mt-0.5 text-xs text-text-muted">
-        Pemrosesan snapshot zero-DB dari listener publik menuju gerbang TLS/ACL dan upstream.
+        {t('dash.edge.subtitle')}
       </p>
     </div>
     <span class="gx-chip-mono">
-      {servingRevision ? `rev ${servingRevision.slice(0, 10)}` : 'Menunggu aktivasi'}
+      {servingRevision ? `rev ${servingRevision.slice(0, 10)}` : t('dash.edge.awaitingActivation')}
     </span>
   </div>
 
@@ -48,17 +49,17 @@
       <div class="flex items-center justify-between gap-2 text-xs text-text-muted">
         <span class="inline-flex items-center gap-2 font-medium">
           <span class="font-mono text-accent">01</span>
-          <span class="text-text">Ingress Publik</span>
+          <span class="text-text">{t('dash.edge.ingressTitle')}</span>
         </span>
         <Icons name="global" size={15} />
       </div>
       <div class="mt-4">
         <p class="text-2xl font-medium leading-none tabular-nums text-text">
           {totalHttp}
-          <span class="ml-1 text-xs font-normal text-text-muted">rute HTTP</span>
+          <span class="ml-1 text-xs font-normal text-text-muted">{t('dash.edge.httpRoutes')}</span>
         </p>
         <p class="mt-1.5 text-xs tabular-nums text-text-muted">
-          {counts.redirect} redirect · {counts.not_found} host 404
+          {t('dash.edge.ingressMeta', { redirect: counts.redirect, notFound: counts.not_found })}
         </p>
       </div>
     </button>
@@ -78,17 +79,17 @@
       <div class="flex items-center justify-between gap-2 text-xs text-text-muted">
         <span class="inline-flex items-center gap-2 font-medium">
           <span class="font-mono text-accent">02</span>
-          <span class="text-text">Gerbang TLS & ACL</span>
+          <span class="text-text">{t('dash.edge.tlsAclTitle')}</span>
         </span>
         <Icons name="shield" size={15} />
       </div>
       <div class="mt-4">
         <p class="text-2xl font-medium leading-none tabular-nums text-text">
           {counts.certificates}
-          <span class="ml-1 text-xs font-normal text-text-muted">sertifikat</span>
+          <span class="ml-1 text-xs font-normal text-text-muted">{t('dash.edge.certsUnit')}</span>
         </p>
         <p class="mt-1.5 text-xs tabular-nums text-text-muted">
-          {counts.access_lists} daftar akses aktif
+          {t('dash.edge.tlsAclMeta', { count: counts.access_lists })}
         </p>
       </div>
     </button>
@@ -108,17 +109,17 @@
       <div class="flex items-center justify-between gap-2 text-xs text-text-muted">
         <span class="inline-flex items-center gap-2 font-medium">
           <span class="font-mono text-accent">03</span>
-          <span class="text-text">Upstream & L4</span>
+          <span class="text-text">{t('dash.edge.upstreamTitle')}</span>
         </span>
         <Icons name="layer" size={15} />
       </div>
       <div class="mt-4">
         <p class="text-2xl font-medium leading-none tabular-nums text-text">
           {counts.load_balance + counts.streams}
-          <span class="ml-1 text-xs font-normal text-text-muted">pool & stream</span>
+          <span class="ml-1 text-xs font-normal text-text-muted">{t('dash.edge.poolStreamUnit')}</span>
         </p>
         <p class="mt-1.5 text-xs tabular-nums text-text-muted">
-          {counts.load_balance} LB pool · {counts.streams} TCP/UDP
+          {t('dash.edge.upstreamMeta', { lb: counts.load_balance, streams: counts.streams })}
         </p>
       </div>
     </button>
@@ -126,8 +127,8 @@
 
   <div class="mt-5 border-t border-hairline pt-4">
     <div class="flex items-center justify-between gap-2 text-xs text-text-muted">
-      <span>Komposisi rute terkonfigurasi</span>
-      <span class="font-mono tabular-nums text-text">{totalRoutes} total</span>
+      <span>{t('dash.edge.composition')}</span>
+      <span class="font-mono tabular-nums text-text">{t('common.total', { count: totalRoutes })}</span>
     </div>
 
     <div class="mt-2.5 flex h-2 w-full gap-1 overflow-hidden rounded-full bg-surface-inset">

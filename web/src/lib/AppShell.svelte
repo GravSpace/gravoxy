@@ -8,6 +8,7 @@
     DrawerTitle,
     DrawerTrigger,
   } from '@ui-sdk/svelte/drawer';
+  import { t } from './i18n/index.svelte';
   import CommandPalette from './shell/CommandPalette.svelte';
   import SidebarNav from './shell/SidebarNav.svelte';
   import type { Screen, StatusBody, ThemePreference, UserRole } from './types';
@@ -45,17 +46,17 @@
   let drawerOpen = $state(false);
   let commandOpen = $state(false);
 
-  const screenLabels: Record<Screen, { group: string; title: string }> = {
-    dashboard: { group: 'Trafik & rute', title: 'Dashboard' },
-    analytics: { group: 'Observabilitas', title: 'Analytics' },
-    hosts: { group: 'Trafik & rute', title: 'Hosts & Streams' },
-    'access-lists': { group: 'Keamanan', title: 'Access Lists' },
-    certificates: { group: 'Keamanan', title: 'Certificates' },
-    audit: { group: 'Observabilitas', title: 'Audit Logs & Revisi' },
-    logs: { group: 'Observabilitas', title: 'Logs Runtime' },
-    users: { group: 'Sistem', title: 'Users' },
-    settings: { group: 'Sistem', title: 'Settings' },
-  };
+  const screenLabels = $derived<Record<Screen, { group: string; title: string }>>({
+    dashboard: { group: t('nav.group.traffic'), title: t('nav.dashboard') },
+    analytics: { group: t('nav.group.observability'), title: t('nav.analytics') },
+    hosts: { group: t('nav.group.traffic'), title: t('nav.hostsTitle') },
+    'access-lists': { group: t('nav.group.security'), title: t('nav.accessLists') },
+    certificates: { group: t('nav.group.security'), title: t('nav.certificates') },
+    audit: { group: t('nav.group.observability'), title: t('nav.auditTitle') },
+    logs: { group: t('nav.group.observability'), title: t('nav.logsTitle') },
+    users: { group: t('nav.group.system'), title: t('nav.users') },
+    settings: { group: t('nav.group.system'), title: t('nav.settings') },
+  });
 
   const currentCrumb = $derived(screenLabels[screen]);
 
@@ -70,7 +71,7 @@
     href="#main"
     class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-control focus:bg-cta focus:px-4 focus:text-sm focus:font-medium focus:text-cta-text"
   >
-    Lompat ke konten utama
+    {t('shell.skipToMain')}
   </a>
 
   <aside class="sticky top-0 hidden h-dvh w-60 shrink-0 border-r border-hairline bg-sidebar lg:block">
@@ -78,22 +79,22 @@
   </aside>
 
   <div class="flex min-w-0 flex-1 flex-col">
-    <header class="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface-raised px-4 md:px-6">
+    <header class="sticky top-0 z-30 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface/85 px-4 backdrop-blur-md md:px-6">
       <div class="flex min-w-0 items-center gap-2.5">
         <div class="lg:hidden">
           <Drawer side="left" bind:open={drawerOpen} preventEdgeSwipe>
             <DrawerTrigger
-              aria-label="Buka navigasi"
+              aria-label={t('shell.openNav')}
               class="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-control border border-hairline bg-surface-raised text-text transition-colors hover:bg-surface-inset"
             >
               <Icons name="menu" size={18} />
             </DrawerTrigger>
             <DrawerBackdrop />
             <DrawerContent>
-              <DrawerTitle class="sr-only">Navigasi Gravoxy</DrawerTitle>
+              <DrawerTitle class="sr-only">{t('shell.navTitle')}</DrawerTitle>
               <div class="relative flex h-full flex-col">
                 <DrawerClose
-                  aria-label="Tutup navigasi"
+                  aria-label={t('shell.closeNav')}
                   class="absolute right-2 top-1.5 z-10 inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-control text-text-muted transition-colors hover:bg-surface-inset hover:text-text"
                 >
                   <Icons name="x" size={17} />
@@ -115,12 +116,12 @@
         <button
           type="button"
           onclick={() => (commandOpen = true)}
-          aria-label="Buka palet perintah"
-          class="hidden min-h-11 cursor-pointer items-center gap-3 rounded-control border border-hairline bg-surface px-3 text-xs text-text-muted transition-colors hover:border-border hover:text-text md:inline-flex"
+          aria-label={t('shell.openCommand')}
+          class="hidden h-8 cursor-pointer items-center gap-4 rounded-control border border-hairline bg-surface-raised/70 px-2.5 text-xs text-text-muted transition-colors hover:border-border hover:bg-surface-raised hover:text-text md:inline-flex"
         >
           <span class="inline-flex items-center gap-2">
             <Icons name="search" size={14} />
-            <span>Lompat cepat…</span>
+            <span>{t('shell.searchPlaceholder')}</span>
           </span>
           <kbd class="gx-kbd">⌘K</kbd>
         </button>

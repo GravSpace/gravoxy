@@ -31,6 +31,7 @@ struct StatusBody {
     database: DbStatus,
     snapshot: SnapshotStatus,
     bootstrap_required: bool,
+    bootstrap_token_required: bool,
     active_revision: Option<String>,
     now: String,
 }
@@ -84,6 +85,7 @@ pub async fn status(State(state): State<AppState>) -> Response {
             consistent,
         },
         bootstrap_required,
+        bootstrap_token_required: state.bootstrap_token.is_some(),
         active_revision: active_id.map(|a| a.to_string()),
         now: now
             .format(&time::format_description::well_known::Rfc3339)
@@ -94,7 +96,13 @@ pub async fn status(State(state): State<AppState>) -> Response {
 
 pub async fn bootstrap_state(State(state): State<AppState>) -> Response {
     match bootstrap::admin_exists(&state.db).await {
-        Ok(exists) => (StatusCode::OK, Json(serde_json::json!({ "required": !exists })))
+        Ok(exists) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "required": !exists,
+                "token_required": state.bootstrap_token.is_some(),
+            })),
+        )
             .into_response(),
         Err(err) => internal(err).into_response(),
     }

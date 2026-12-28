@@ -1,8 +1,8 @@
 <script lang="ts">
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
+  import { t } from '../i18n/index.svelte';
   import type { UserRole, UserView } from '../types';
-  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
@@ -43,7 +43,9 @@
       const res = await api.listUsers();
       users = res.users;
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal memuat daftar user.';
+      const msg = err instanceof Error ? err.message : t('users.loadError');
+      error = msg;
+      toast.error(msg);
     } finally {
       loading = false;
     }
@@ -60,9 +62,9 @@
       await api.deleteUser(deleteTarget.id);
       deleteTarget = null;
       await load();
-      toast.success('Pengguna dihapus', { description: email });
+      toast.success(t('users.deletedToast'), { description: email });
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal menghapus user.';
+      toast.error(err instanceof Error ? err.message : t('users.deleteError'));
       deleteTarget = null;
     }
   }
@@ -70,8 +72,8 @@
 
 <section class="gx-enter space-y-6">
   <PageHeader
-    title="Users"
-    subtitle="Kelola akun pengelola berbasis email, kata sandi Argon2id, dan peran RBAC."
+    title={t('users.title')}
+    subtitle={t('users.subtitle')}
   >
     {#snippet actions()}
       {#if isAdmin}
@@ -85,7 +87,7 @@
           class="gx-btn-primary"
         >
           <Icons name="plus" size={16} />
-          <span>Tambah user</span>
+          <span>{t('users.add')}</span>
         </button>
       {/if}
     {/snippet}
@@ -95,40 +97,84 @@
 
   {#if !isAdmin}
     <section class="gx-card p-6">
-      <h2 class="text-base font-medium text-text">Akses Terbatas</h2>
-      <p class="mt-1 text-sm text-text-muted">Hanya pengguna dengan peran Admin yang dapat mengelola akun.</p>
+      <h2 class="text-base font-medium text-text">{t('users.restrictedTitle')}</h2>
+      <p class="mt-1 text-sm text-text-muted">{t('users.restrictedDesc')}</p>
     </section>
   {:else}
     <div class="gx-bento">
-      <BentoStatTile label="Admin" value={adminCount} meta="Akses penuh" icon="shield" tone="accent" />
-      <BentoStatTile label="Operator" value={operatorCount} meta="Kelola host & TLS" icon="users" />
-      <BentoStatTile label="Viewer" value={viewerCount} meta="Read-only" icon="eye" />
-      <BentoStatTile label="Nonaktif" value={disabledCount} meta="Sesi dicabut" icon="lock" tone={disabledCount > 0 ? 'warning' : 'default'} />
+      <section class="gx-bento-tile gx-bento-tile-hero gx-bento-span-7 justify-between gap-4">
+        <div class="gx-bento-header">
+          <div class="flex items-center gap-2.5">
+            <span class="gx-bento-icon-box gx-bento-icon-box-accent">
+              <Icons name="users" size={14} />
+            </span>
+            <div>
+              <h2 class="text-sm font-medium text-text">{t('users.rbacTitle')}</h2>
+              <p class="text-xs text-text-muted">{t('users.rbacDesc')}</p>
+            </div>
+          </div>
+          <span class="gx-chip-mono tabular-nums">{t('users.accountCount', { count: users.length })}</span>
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="gx-inset p-3">
+            <p class="text-xs text-text-muted">{t('role.admin')}</p>
+            <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums text-accent">{adminCount}</p>
+          </div>
+          <div class="gx-inset p-3">
+            <p class="text-xs text-text-muted">{t('role.operator')}</p>
+            <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums text-text">{operatorCount}</p>
+          </div>
+          <div class="gx-inset p-3">
+            <p class="text-xs text-text-muted">{t('role.viewer')}</p>
+            <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums text-text">{viewerCount}</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="gx-bento-tile gx-bento-span-5 justify-between gap-4">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-sm font-medium text-text">{t('users.securityTitle')}</span>
+          <span class="gx-bento-icon-box">
+            <Icons name="lock" size={14} />
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="gx-inset p-3">
+            <p class="text-xs text-text-muted">{t('users.activeAccounts')}</p>
+            <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums text-status-success">{users.length - disabledCount}</p>
+          </div>
+          <div class="gx-inset p-3">
+            <p class="text-xs text-text-muted">{t('users.disabledAccounts')}</p>
+            <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums {disabledCount > 0 ? 'text-status-warning' : 'text-text'}">{disabledCount}</p>
+          </div>
+        </div>
+        <p class="text-xs text-text-muted">{t('users.securityDesc')}</p>
+      </section>
     </div>
 
     <section class="gx-card overflow-hidden">
       <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
         <div class="flex items-center gap-2">
           <Icons name="users" size={16} class="text-accent" />
-          <h2 class="text-base font-medium text-text">Daftar Pengguna</h2>
+          <h2 class="text-base font-medium text-text">{t('users.listTitle')}</h2>
         </div>
-        <span class="gx-chip-mono tabular-nums">{users.length} akun</span>
+        <span class="gx-chip-mono tabular-nums">{t('users.accountCount', { count: users.length })}</span>
       </div>
 
       {#if loading}
-        <p class="p-5 text-sm text-text-muted">Memuat pengguna…</p>
+        <p class="p-5 text-sm text-text-muted">{t('users.loading')}</p>
       {:else if users.length === 0}
-        <p class="p-5 text-sm text-text-muted">Belum ada pengguna terdaftar.</p>
+        <p class="p-5 text-sm text-text-muted">{t('users.empty')}</p>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div role="region" aria-label="Tabel pengguna" tabindex="0" class="gx-table-wrap">
+        <div role="region" aria-label={t('users.tableAria')} tabindex="0" class="gx-table-wrap">
           <table class="w-full border-collapse text-left text-sm">
             <thead>
               <tr>
-                <th scope="col" class="gx-th">Pengguna</th>
-                <th scope="col" class="gx-th">Peran</th>
-                <th scope="col" class="gx-th">Status</th>
-                <th scope="col" class="gx-th text-right">Aksi</th>
+                <th scope="col" class="gx-th">{t('users.colUser')}</th>
+                <th scope="col" class="gx-th">{t('users.colRole')}</th>
+                <th scope="col" class="gx-th">{t('users.colStatus')}</th>
+                <th scope="col" class="gx-th text-right">{t('users.colActions')}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-hairline">
@@ -138,7 +184,7 @@
                     <p class="font-medium text-text">
                       {user.display_name}
                       {#if user.id === currentUserId}
-                        <span class="ml-1.5 text-xs text-text-muted">(Anda)</span>
+                        <span class="ml-1.5 text-xs text-text-muted">{t('users.you')}</span>
                       {/if}
                     </p>
                     <p class="mt-0.5 font-mono text-xs text-text-muted">{user.email}</p>
@@ -149,7 +195,7 @@
                   <td class="gx-td">
                     <StatusBadge
                       tone={user.disabled ? 'danger' : 'success'}
-                      label={user.disabled ? 'Nonaktif' : 'Aktif'}
+                      label={user.disabled ? t('common.inactive') : t('common.active')}
                     />
                   </td>
                   <td class="gx-td text-right">
@@ -163,7 +209,7 @@
                         }}
                         class="gx-btn-outline"
                       >
-                        Edit
+                        {t('common.edit')}
                       </button>
                       <button
                         type="button"
@@ -174,7 +220,7 @@
                         }}
                         class="gx-btn-outline"
                       >
-                        Reset password
+                        {t('users.resetPassword')}
                       </button>
                       {#if user.id !== currentUserId}
                         <button
@@ -182,7 +228,7 @@
                           onclick={() => (deleteTarget = user)}
                           class="gx-btn-ghost-danger"
                         >
-                          Hapus
+                          {t('common.delete')}
                         </button>
                       {/if}
                     </div>
@@ -207,9 +253,9 @@
 
 <ConfirmAlert
   open={deleteTarget !== null}
-  title="Hapus Pengguna?"
-  body={deleteTarget ? `Akun "${deleteTarget.email}" dan seluruh sesi aktifnya akan dihapus.` : ''}
-  confirmLabel="Hapus user"
+  title={t('users.deleteTitle')}
+  body={deleteTarget ? t('users.deleteBody', { email: deleteTarget.email }) : ''}
+  confirmLabel={t('users.deleteConfirm')}
   danger
   onConfirm={confirmDelete}
   onCancel={() => (deleteTarget = null)}

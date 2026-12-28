@@ -81,6 +81,7 @@ fn same_routing(a: &ProxyHost, b: &ProxyHost) -> bool {
         && a.block_exploits == b.block_exploits
         && a.certificate == b.certificate
         && a.force_https == b.force_https
+        && a.custom_config == b.custom_config
         && a.enabled == b.enabled
 }
 

@@ -2,9 +2,14 @@
   import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
   import { Input } from '@ui-sdk/svelte/input';
   import { Switch, SwitchThumb } from '@ui-sdk/svelte/switch';
+  import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/svelte/tabs';
+  import { toast } from '@ui-sdk/svelte/toast';
+  import * as api from '../api';
+  import { RequestError } from '../api';
   import type {
     AccessListView,
     CertificateView,
+    EnvPolicySummary,
     HostDraft,
     HostType,
     LbStrategy,
@@ -13,14 +18,12 @@
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
   import SelectField from '../ui/SelectField.svelte';
+  import HostCustomConfigTab from './HostCustomConfigTab.svelte';
   import HostPoolFields from './HostPoolFields.svelte';
-  import {
-    buildHostDraft,
-    HOST_TYPE_OPTIONS,
-    REDIRECT_CODE_OPTIONS,
-    REDIRECT_SCHEME_OPTIONS,
-    validateHostForm,
-  } from './host-form';
+  import HostRedirectFields from './HostRedirectFields.svelte';
+  import HostToggleSection from './HostToggleSection.svelte';
+  import { t } from '../i18n/index.svelte';
+  import { buildHostDraft, getHostTypeOptions, getUpstreamHint, validateHostForm } from './host-form';
 
   interface Props {
     open: boolean;
@@ -29,6 +32,7 @@
     certificates: CertificateView[];
     accessLists: AccessListView[];
     existingHostnames: string[];
+    envPolicy?: EnvPolicySummary | null;
     onSave: (draft: HostDraft) => void;
     onClose: () => void;
   }
@@ -40,6 +44,7 @@
     certificates,
     accessLists,
     existingHostnames,
+    envPolicy = null,
     onSave,
     onClose,
   }: Props = $props();
@@ -60,24 +65,33 @@
   let accessList = $state('');
   let certificate = $state('');
   let forceHttps = $state(false);
+  let hsts = $state(false);
   let websockets = $state(false);
   let blockExploits = $state(false);
+  let customConfig = $state('');
   let enabled = $state(true);
+  let activeTab = $state('general');
   let fieldErrors = $state<Record<string, string>>({});
+  let validating = $state(false);
 
+  const hostTypeOptions = $derived(getHostTypeOptions());
   const aclOptions = $derived([
-    { value: '', label: 'Publik (tanpa ACL)' },
+    { value: '', label: t('hosts.modal.aclPublic') },
     ...accessLists.map((acl) => ({ value: acl.id, label: acl.name })),
   ]);
 
   const certOptions = $derived([
-    { value: '', label: 'Tanpa TLS' },
+    { value: '', label: t('hosts.modal.certNone') },
     ...certificates.map((cert) => ({
       value: cert.id,
       label: cert.label,
       description: cert.dns_names.join(', '),
     })),
   ]);
+
+  const upstreamHint = $derived(
+    hostType === 'proxy' && !useLoadBalance ? getUpstreamHint(upstream, envPolicy) : null,
+  );
 
   $effect(() => {
     if (!open) return;
@@ -100,190 +114,167 @@
     accessList = initial.access_list ?? '';
     certificate = initial.certificate ?? '';
     forceHttps = initial.force_https;
+    hsts = Boolean(initial.hsts);
     websockets = initial.websockets;
     blockExploits = initial.block_exploits;
+    customConfig = initial.custom_config ?? '';
     enabled = initial.enabled;
+    activeTab = 'general';
     fieldErrors = {};
   });
 
-  function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
     const formInput = {
-      hostname,
-      hostType,
-      useLoadBalance,
-      upstream,
-      lbStrategy,
-      lbTargets,
-      redirectScheme,
-      redirectDomain,
-      redirectCode,
-      preservePath,
-      accessList,
-      certificate,
-      forceHttps,
-      websockets,
-      blockExploits,
-      enabled,
-      existingHostnames,
+      hostname, hostType, useLoadBalance, upstream, lbStrategy, lbTargets,
+      redirectScheme, redirectDomain, redirectCode, preservePath,
+      accessList, certificate, forceHttps, hsts, websockets, blockExploits,
+      customConfig, enabled, existingHostnames,
     };
     const errors = validateHostForm(formInput);
     fieldErrors = errors;
-    if (Object.keys(errors).length > 0) return;
-
-    onSave(buildHostDraft(formInput));
-    onClose();
+    if (Object.keys(errors).length > 0) {
+      if (errors.customConfig && Object.keys(errors).length === 1) activeTab = 'advanced';
+      return;
+    }
+    const candidate = buildHostDraft(formInput);
+    validating = true;
+    try {
+      await api.validateRevision({ hosts: [candidate], streams: [] });
+      onSave(candidate);
+      onClose();
+    } catch (err) {
+      const msg = err instanceof RequestError ? err.message : t('hosts.modal.validationFailed');
+      if (msg.toLowerCase().includes('line ') || msg.toLowerCase().includes('custom config') || msg.toLowerCase().includes('directive') || msg.toLowerCase().includes('header')) {
+        fieldErrors = { ...fieldErrors, customConfig: msg };
+        activeTab = 'advanced';
+      } else if (msg.toLowerCase().includes('upstream') || msg.toLowerCase().includes('port')) {
+        fieldErrors = { ...fieldErrors, upstream: msg };
+        activeTab = 'general';
+      } else if (msg.toLowerCase().includes('certificate')) {
+        fieldErrors = { ...fieldErrors, certificate: msg };
+        activeTab = 'general';
+      } else {
+        fieldErrors = { ...fieldErrors, hostname: msg };
+        activeTab = 'general';
+      }
+      toast.error(msg);
+    } finally {
+      validating = false;
+    }
   }
 </script>
 
 <ModalShell
   bind:open
   icon="hosts"
-  title={editing ? 'Ubah Host' : 'Tambah Host'}
-  description="Perubahan masuk ke draf dan tidak memengaruhi trafik sebelum revisi diterapkan."
+  title={editing ? t('hosts.modal.editTitle') : t('hosts.modal.addTitle')}
+  description={t('hosts.modal.desc')}
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
 >
-  <form class="flex flex-col gap-4" onsubmit={submit} novalidate>
-    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <Field name="hostname" invalid={fieldErrors.hostname ? true : undefined}>
-        <FieldLabel for="host-hostname" class="block text-sm font-medium">Hostname</FieldLabel>
-        <Input id="host-hostname" bind:value={hostname} placeholder="app.example.com" class="gx-input mt-1 font-mono" />
-        <InlineError messages={fieldErrors.hostname ? [fieldErrors.hostname] : []} />
-      </Field>
+  <form class="flex flex-col gap-5" onsubmit={submit} novalidate>
+    <Tabs bind:value={activeTab}>
+      {#if hostType === 'proxy'}
+        <TabsList aria-label={t('hosts.modal.tabsAria')} class="mb-4">
+          <TabsTab value="general">{t('hosts.modal.tabGeneral')}</TabsTab>
+          <TabsTab value="advanced">{t('hosts.modal.tabAdvanced')}</TabsTab>
+        </TabsList>
+      {/if}
 
-      <div>
-        <label for="host-type" class="block text-sm font-medium">Tipe Host</label>
-        <div class="mt-1">
-          <SelectField
-            id="host-type"
-            value={hostType}
-            options={HOST_TYPE_OPTIONS}
-            onChange={(next) => (hostType = next as HostType)}
+      <TabsPanel value="general" class="flex flex-col gap-4">
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field name="hostname" invalid={fieldErrors.hostname ? true : undefined}>
+            <FieldLabel for="host-hostname" class="block text-[13px] font-medium">{t('hosts.modal.hostname')}</FieldLabel>
+            <Input id="host-hostname" bind:value={hostname} placeholder="app.example.com" class="gx-input mt-1.5 font-mono" />
+            <InlineError messages={fieldErrors.hostname ? [fieldErrors.hostname] : []} />
+          </Field>
+
+          <div>
+            <label for="host-type" class="block text-[13px] font-medium">{t('hosts.modal.hostType')}</label>
+            <div class="mt-1.5">
+              <SelectField
+                id="host-type"
+                value={hostType}
+                options={hostTypeOptions}
+                onChange={(next) => {
+                  hostType = next as HostType;
+                  if (hostType !== 'proxy') activeTab = 'general';
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {#if hostType === 'proxy'}
+          <div class="gx-switch-group">
+            <div class="gx-switch-row">
+              <div>
+                <p class="text-[13px] font-medium text-text">{t('hosts.modal.lbTitle')}</p>
+                <p class="text-xs text-text-muted">{t('hosts.modal.lbDesc')}</p>
+              </div>
+              <Switch bind:checked={useLoadBalance} aria-label={t('hosts.modal.lbAria')}><SwitchThumb /></Switch>
+            </div>
+          </div>
+
+          {#if !useLoadBalance}
+            <Field name="upstream" invalid={fieldErrors.upstream ? true : undefined}>
+              <FieldLabel for="host-upstream" class="block text-[13px] font-medium">{t('hosts.modal.upstreamLabel')}</FieldLabel>
+              <Input id="host-upstream" bind:value={upstream} placeholder="http://10.0.0.12:8080" class="gx-input mt-1.5 font-mono" />
+              <FieldDescription class="mt-1.5 text-xs text-text-muted">
+                {t('hosts.modal.upstreamHint')}
+              </FieldDescription>
+              {#if upstreamHint}
+                <p class="gx-callout-warning mt-2">{upstreamHint}</p>
+              {/if}
+              <InlineError messages={fieldErrors.upstream ? [fieldErrors.upstream] : []} />
+            </Field>
+          {:else}
+            <HostPoolFields bind:lbStrategy bind:lbTargets upstreamError={fieldErrors.upstream} />
+          {/if}
+        {:else if hostType === 'redirect'}
+          <HostRedirectFields
+            bind:redirectScheme
+            bind:redirectDomain
+            bind:redirectCode
+            bind:preservePath
+            error={fieldErrors.redirect}
           />
-        </div>
-      </div>
-    </div>
+        {/if}
 
-    {#if hostType === 'proxy'}
-      <div class="gx-switch-group">
-        <div class="gx-switch-row">
+        <div class="grid grid-cols-1 gap-4 {hostType === 'proxy' ? 'sm:grid-cols-2' : ''}">
+          {#if hostType === 'proxy'}
+            <div>
+              <label for="host-acl" class="block text-[13px] font-medium">{t('hosts.modal.aclLabel')}</label>
+              <div class="mt-1.5">
+                <SelectField id="host-acl" bind:value={accessList} options={aclOptions} />
+              </div>
+            </div>
+          {/if}
           <div>
-            <p class="text-sm font-medium">Mode Load Balance</p>
-            <p class="text-xs text-text-muted">Bagi trafik ke beberapa upstream dengan failover pasif.</p>
+            <label for="host-certificate" class="block text-[13px] font-medium">{t('hosts.modal.certLabel')}</label>
+            <div class="mt-1.5">
+              <SelectField id="host-certificate" bind:value={certificate} options={certOptions} />
+            </div>
+            <InlineError messages={fieldErrors.certificate ? [fieldErrors.certificate] : []} />
           </div>
-          <Switch bind:checked={useLoadBalance} aria-label="Aktifkan Load Balance"><SwitchThumb /></Switch>
         </div>
-      </div>
 
-      {#if !useLoadBalance}
-        <Field name="upstream" invalid={fieldErrors.upstream ? true : undefined}>
-          <FieldLabel for="host-upstream" class="block text-sm font-medium">Upstream Tujuan</FieldLabel>
-          <Input id="host-upstream" bind:value={upstream} placeholder="http://10.0.0.12:8080" class="gx-input mt-1 font-mono" />
-          <FieldDescription class="mt-1 text-xs text-text-muted">
-            Hanya http:// atau https:// sesuai kebijakan jaringan operator.
-          </FieldDescription>
-          <InlineError messages={fieldErrors.upstream ? [fieldErrors.upstream] : []} />
-        </Field>
-      {:else}
-        <HostPoolFields bind:lbStrategy bind:lbTargets upstreamError={fieldErrors.upstream} />
-      {/if}
-    {:else if hostType === 'redirect'}
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div>
-          <label for="redir-scheme" class="block text-sm font-medium">Skema</label>
-          <div class="mt-1">
-            <SelectField
-              id="redir-scheme"
-              value={redirectScheme}
-              options={REDIRECT_SCHEME_OPTIONS}
-              onChange={(next) => (redirectScheme = next as RedirectScheme)}
-            />
-          </div>
-        </div>
-        <div class="sm:col-span-2">
-          <label for="redir-domain" class="block text-sm font-medium">Domain Tujuan</label>
-          <input id="redir-domain" bind:value={redirectDomain} placeholder="target.example.com" class="gx-input mt-1 font-mono" />
-        </div>
-      </div>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label for="redir-code" class="block text-sm font-medium">Kode HTTP</label>
-          <div class="mt-1">
-            <SelectField
-              id="redir-code"
-              value={String(redirectCode)}
-              options={REDIRECT_CODE_OPTIONS}
-              onChange={(next) => (redirectCode = Number(next))}
-            />
-          </div>
-        </div>
-        <div class="gx-switch-group sm:self-end">
-          <div class="gx-switch-row">
-            <span class="text-sm font-medium">Pertahankan path</span>
-            <Switch bind:checked={preservePath} aria-label="Pertahankan path & query"><SwitchThumb /></Switch>
-          </div>
-        </div>
-      </div>
-      <InlineError messages={fieldErrors.redirect ? [fieldErrors.redirect] : []} />
-    {/if}
+        <HostToggleSection {hostType} bind:enabled bind:websockets bind:forceHttps bind:hsts bind:blockExploits />
+      </TabsPanel>
 
-    <div class="grid grid-cols-1 gap-4 {hostType === 'proxy' ? 'sm:grid-cols-2' : ''}">
       {#if hostType === 'proxy'}
-        <div>
-          <label for="host-acl" class="block text-sm font-medium">Access List</label>
-          <div class="mt-1">
-            <SelectField id="host-acl" bind:value={accessList} options={aclOptions} />
-          </div>
-        </div>
+        <TabsPanel value="advanced">
+          <HostCustomConfigTab bind:customConfig error={fieldErrors.customConfig} />
+        </TabsPanel>
       {/if}
-      <div>
-        <label for="host-certificate" class="block text-sm font-medium">Sertifikat TLS</label>
-        <div class="mt-1">
-          <SelectField id="host-certificate" bind:value={certificate} options={certOptions} />
-        </div>
-        <InlineError messages={fieldErrors.certificate ? [fieldErrors.certificate] : []} />
-      </div>
-    </div>
-
-    <div class="gx-switch-group">
-      <div class="gx-switch-row">
-        <div>
-          <p class="text-sm font-medium">Aktifkan Host</p>
-          <p class="text-xs text-text-muted">Layani permintaan masuk ketika revisi diterapkan.</p>
-        </div>
-        <Switch bind:checked={enabled} aria-label="Aktifkan host"><SwitchThumb /></Switch>
-      </div>
-      {#if hostType === 'proxy'}
-        <div class="gx-switch-row">
-          <div>
-            <p class="text-sm font-medium">WebSocket Upgrade</p>
-            <p class="text-xs text-text-muted">Teruskan handshake Upgrade dan koneksi WebSocket.</p>
-          </div>
-          <Switch bind:checked={websockets} aria-label="WebSocket Upgrade"><SwitchThumb /></Switch>
-        </div>
-      {/if}
-      <div class="gx-switch-row">
-        <div>
-          <p class="text-sm font-medium">Paksa HTTPS</p>
-          <p class="text-xs text-text-muted">Alihkan otomatis seluruh trafik HTTP ke HTTPS.</p>
-        </div>
-        <Switch bind:checked={forceHttps} aria-label="Paksa HTTPS"><SwitchThumb /></Switch>
-      </div>
-      <div class="gx-switch-row">
-        <div>
-          <p class="text-sm font-medium">Blokir Eksploit</p>
-          <p class="text-xs text-text-muted">Tolak pola traversal path dan permintaan mencurigakan.</p>
-        </div>
-        <Switch bind:checked={blockExploits} aria-label="Blokir pola eksploit"><SwitchThumb /></Switch>
-      </div>
-    </div>
+    </Tabs>
 
     <div class="gx-dialog-footer">
-      <button type="button" onclick={onClose} class="gx-btn-outline">Batal</button>
-      <button type="submit" class="gx-btn-primary">
-        {editing ? 'Perbarui draf' : 'Tambahkan ke draf'}
+      <button type="button" onclick={onClose} class="gx-btn-outline">{t('common.cancel')}</button>
+      <button type="submit" disabled={validating} class="gx-btn-primary">
+        {validating ? t('hosts.modal.validating') : editing ? t('hosts.modal.updateDraft') : t('hosts.modal.addDraft')}
       </button>
     </div>
   </form>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { IconName } from '../ui/iconsax-paths';
   import Icons from '../ui/Icons.svelte';
   import type { RankedItem } from './types';
@@ -9,7 +10,7 @@
     subtitle?: string;
     icon: IconName;
     items: RankedItem[];
-    span?: '4' | '6' | '8' | '12';
+    span?: '4' | '5' | '6' | '7' | '8' | '12';
     mono?: boolean;
     emptyText?: string;
     onSelect?: (item: RankedItem) => void;
@@ -25,7 +26,7 @@
     items,
     span = '6',
     mono = false,
-    emptyText = 'Belum ada data tercatat.',
+    emptyText,
     onSelect,
     tabs,
     activeTab,
@@ -40,7 +41,9 @@
   <div class="gx-bento-header border-b border-hairline pb-3">
     <div class="min-w-0">
       <div class="flex items-center gap-2">
-        <Icons name={icon} size={15} class="shrink-0 text-accent" />
+        <span class="gx-bento-icon-box gx-bento-icon-box-accent">
+          <Icons name={icon} size={14} />
+        </span>
         <h2 class="truncate text-sm font-medium text-text">{title}</h2>
       </div>
       {#if subtitle}
@@ -66,7 +69,7 @@
   </div>
 
   {#if items.length === 0}
-    <p class="py-6 text-xs text-text-muted">{emptyText}</p>
+    <p class="py-6 text-xs text-text-muted">{emptyText ?? t('analytics.rank.empty')}</p>
   {:else}
     <ul class="mt-3 space-y-2">
       {#each items as item (`${item.label}-${item.meta ?? ''}`)}
@@ -87,7 +90,7 @@
                 </span>
                 <span class="flex shrink-0 items-center gap-2 font-mono tabular-nums">
                   {#if item.blocked > 0}
-                    <span class="text-status-warning" title="Diblokir">{item.blocked} blk</span>
+                    <span class="text-status-warning" title={t('analytics.rank.blockedTitle')}>{item.blocked} blk</span>
                   {/if}
                   {#if item.errors > 0}
                     <span class="text-status-danger" title="5xx">{item.errors} err</span>

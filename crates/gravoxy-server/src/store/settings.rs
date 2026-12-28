@@ -61,6 +61,7 @@ pub struct AppSettings {
     pub anonymize_ip: bool,
     pub log_retention_days: u16,
     pub default_theme: ThemePreference,
+    pub webhook_url: String,
 }
 
 impl Default for AppSettings {
@@ -76,6 +77,7 @@ impl Default for AppSettings {
             anonymize_ip: false,
             log_retention_days: 14,
             default_theme: ThemePreference::System,
+            webhook_url: String::new(),
         }
     }
 }
@@ -90,6 +92,9 @@ impl AppSettings {
         }
         if self.log_retention_days == 0 || self.log_retention_days > 365 {
             return Err(invalid("log retention must be between 1 and 365 days"));
+        }
+        if !self.webhook_url.trim().is_empty() && !self.webhook_url.trim().starts_with("https://") {
+            return Err(invalid("webhook URL must start with https://"));
         }
         if self.default_unknown_host == UnknownHostBehavior::Redirect {
             let url = self.default_redirect_url.trim();

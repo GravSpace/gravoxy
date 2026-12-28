@@ -46,6 +46,7 @@ export interface StatusBody {
   database: { reachable: boolean; schema_version: number | null };
   snapshot: { ready: boolean; serving_revision: string | null; consistent: boolean };
   bootstrap_required: boolean;
+  bootstrap_token_required: boolean;
   active_revision: string | null;
   now: string;
 }
@@ -92,7 +93,9 @@ export interface HostView {
   block_exploits: boolean;
   enabled: boolean;
   force_https: boolean;
+  hsts?: boolean;
   certificate: string | null;
+  custom_config?: string | null;
   from_revision: string;
 }
 
@@ -117,6 +120,8 @@ export interface HostDraft {
   block_exploits: boolean;
   certificate: string | null;
   force_https: boolean;
+  hsts?: boolean;
+  custom_config?: string | null;
   enabled: boolean;
 }
 
@@ -239,6 +244,31 @@ export interface AppSettings {
   anonymize_ip: boolean;
   log_retention_days: number;
   default_theme: ThemePreference;
+  webhook_url: string;
+}
+
+export interface SessionSummary {
+  id: string;
+  created_at: string;
+  idle_expires: string;
+  absolute_expires: string;
+  current: boolean;
+}
+
+export interface BackupBundle {
+  version: number;
+  exported_at: string;
+  settings: AppSettings;
+  revision: { hosts: HostDraft[]; streams: StreamView[]; access_lists: unknown[] } | null;
+}
+
+export interface NetworkPolicyInput {
+  trusted_proxies: string[];
+  upstream_networks: string[];
+  upstream_ports: number[];
+  stream_ports: string[];
+  allowed_origins: string[];
+  allow_admin_self_proxy: boolean;
 }
 
 export interface EnvPolicySummary {
@@ -246,8 +276,15 @@ export interface EnvPolicySummary {
   upstream_ports: number[];
   stream_ports: string[];
   trusted_proxies: string[];
+  allowed_origins: string[];
+  explicit_allowed_origins: boolean;
+  allow_admin_self_proxy: boolean;
+  policy_overridden: boolean;
+  policy_env_defaults: NetworkPolicyInput;
   geo_city_loaded: boolean;
   geo_asn_loaded: boolean;
   admin_addr: string;
   proxy_addr: string;
+  proxy_tls_addr: string | null;
+  bootstrap_token_configured: boolean;
 }

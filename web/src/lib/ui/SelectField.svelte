@@ -7,6 +7,7 @@
     SelectTrigger,
     SelectValue,
   } from '@ui-sdk/svelte/select';
+  import { t } from '../i18n/index.svelte';
   import Icons from './Icons.svelte';
 
   export interface SelectOption {
@@ -35,7 +36,7 @@
     ariaLabel,
     value = $bindable(),
     options,
-    placeholder = 'Pilih…',
+    placeholder,
     disabled = false,
     align = 'start',
     class: className = 'w-full',
@@ -68,7 +69,7 @@
   items={itemsData}
   value={currentInternal}
   {disabled}
-  {placeholder}
+  placeholder={placeholder ?? t('common.selectPlaceholder')}
   onValueChange={(next) => {
     const raw = typeof next === 'string' ? next : '';
     const mapped = raw === EMPTY_SENTINEL ? '' : raw;

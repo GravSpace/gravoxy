@@ -1,4 +1,4 @@
-import type { HostDraft, HostView, RevisionDiff, StreamView } from '../types';
+import type { HostDraft, HostView, StreamView } from '../types';
 
 export function toHostDraft(h: HostView): HostDraft {
   return {
@@ -24,6 +24,8 @@ export function toHostDraft(h: HostView): HostDraft {
     block_exploits: h.block_exploits,
     certificate: h.certificate,
     force_https: h.force_https,
+    hsts: Boolean(h.hsts),
+    custom_config: h.custom_config ?? null,
     enabled: h.enabled,
   };
 }
@@ -40,6 +42,8 @@ export function emptyHostDraft(tab: string): HostDraft {
     block_exploits: false,
     certificate: null,
     force_https: false,
+    hsts: false,
+    custom_config: null,
     enabled: true,
   };
 }
@@ -53,26 +57,4 @@ export function emptyStreamDraft(): StreamView {
     udp: false,
     enabled: true,
   };
-}
-
-export function formatRevisionDiff(
-  diff: RevisionDiff | null,
-  servingRevision: string | null,
-  drafts: HostDraft[],
-  streamDrafts: StreamView[],
-): string[] {
-  if (!diff && servingRevision === null) {
-    const lines = [
-      ...drafts.map((h) => `+ ${h.hostname}`),
-      ...streamDrafts.map((s) => `+ stream:${s.listen_port}`),
-    ];
-    return lines.length > 0 ? lines : ['Draf kosong.'];
-  }
-  if (!diff) return ['Tidak ada perubahan.'];
-  const lines = [
-    ...diff.added.map((x) => `+ ${x}`),
-    ...diff.changed.map((x) => `~ ${x}`),
-    ...diff.removed.map((x) => `- ${x}`),
-  ];
-  return lines.length > 0 ? lines : ['Tidak ada perubahan.'];
 }

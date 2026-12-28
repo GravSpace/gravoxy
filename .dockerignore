@@ -1,0 +1,34 @@
+# Version control & local tooling
+.git/
+.github/
+.agents/
+.codegraph/
+.taste-skill/
+.DS_Store
+opencode.json
+skills-lock.json
+AGENTS.md
+GEMINI.md
+
+# Build artifacts & dependencies
+/target/
+/web/node_modules/
+/web/dist/
+npm-debug.log*
+
+# Local runtime state & secrets (never bake into the image)
+/data/
+/snapshots/
+*.db
+*.db-shm
+*.db-wal
+*.secret
+.env
+.env.*
+
+# Non-runtime docs & scripts
+/docs/
+/scripts/
+*.md
+Dockerfile
+.dockerignore

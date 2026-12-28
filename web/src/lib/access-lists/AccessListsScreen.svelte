@@ -1,8 +1,8 @@
 <script lang="ts">
   import { toast } from '@ui-sdk/svelte/toast';
   import * as api from '../api';
+  import { t } from '../i18n/index.svelte';
   import type { AccessListView, UserRole } from '../types';
-  import BentoStatTile from '../ui/BentoStatTile.svelte';
   import ConfirmAlert from '../ui/ConfirmAlert.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
   import Icons from '../ui/Icons.svelte';
@@ -36,7 +36,9 @@
       const res = await api.listAccessLists();
       items = res.access_lists;
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal memuat Access Lists.';
+      const msg = err instanceof Error ? err.message : t('acl.loadError');
+      error = msg;
+      toast.error(msg);
     } finally {
       loading = false;
     }
@@ -49,10 +51,10 @@
   async function handleSave(payload: AccessListPayload) {
     if (editing) {
       await api.updateAccessList(editing.id, payload);
-      toast.success('Access List diperbarui', { description: payload.name });
+      toast.success(t('acl.updatedToast'), { description: payload.name });
     } else {
       await api.createAccessList(payload);
-      toast.success('Access List ditambahkan', { description: payload.name });
+      toast.success(t('acl.createdToast'), { description: payload.name });
     }
     modalOpen = false;
     await load();
@@ -65,9 +67,9 @@
       await api.deleteAccessList(deleteTarget.id);
       deleteTarget = null;
       await load();
-      toast.success('Access List dihapus', { description: name });
+      toast.success(t('acl.deletedToast'), { description: name });
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal menghapus Access List.';
+      toast.error(err instanceof Error ? err.message : t('acl.deleteError'));
       deleteTarget = null;
     }
   }
@@ -75,8 +77,8 @@
 
 <section class="gx-enter space-y-6">
   <PageHeader
-    title="Access Lists"
-    subtitle="Kebijakan kontrol akses berbasis IP/CIDR dan autentikasi Basic Auth per Proxy Host."
+    title={t('acl.title')}
+    subtitle={t('acl.subtitle')}
   >
     {#snippet actions()}
       {#if !readOnly}
@@ -89,7 +91,7 @@
           class="gx-btn-primary"
         >
           <Icons name="plus" size={16} />
-          <span>Tambah Access List</span>
+          <span>{t('acl.add')}</span>
         </button>
       {/if}
     {/snippet}
@@ -98,40 +100,75 @@
   <InlineError messages={error ? [error] : []} />
 
   <div class="gx-bento">
-    <BentoStatTile label="Total daftar" value={items.length} meta="Kebijakan ACL tersimpan" icon="lock" tone="accent" />
-    <BentoStatTile label="Aturan IP/CIDR" value={totalIpRules} meta="Allow / Deny rule" icon="global" />
-    <BentoStatTile label="Akun Basic Auth" value={totalAuthUsers} meta="Hash Argon2id" icon="user" />
-    <BentoStatTile label="Mode evaluasi" value="{satisfyAnyCount} Any" meta="{items.length - satisfyAnyCount} Satisfy All" icon="shield" />
+    <section class="gx-bento-tile gx-bento-tile-flush gx-bento-span-8 justify-between">
+      <div class="gx-bento-header px-5 py-4">
+        <div>
+          <h2 class="text-sm font-medium text-text">{t('acl.coverageTitle')}</h2>
+          <p class="mt-0.5 text-xs text-text-muted">{t('acl.coverageDesc')}</p>
+        </div>
+        <span class="font-mono text-xs tabular-nums text-text-subtle">{t('acl.listCount', { count: items.length })}</span>
+      </div>
+      <div class="gx-metric-strip">
+        <div class="gx-metric-cell">
+          <span class="text-xs text-text-muted">{t('acl.totalLists')}</span>
+          <span class="mt-2 text-2xl font-medium leading-none tabular-nums text-text">{items.length}</span>
+        </div>
+        <div class="gx-metric-cell">
+          <span class="text-xs text-text-muted">{t('acl.ipRules')}</span>
+          <span class="mt-2 text-2xl font-medium leading-none tabular-nums text-text">{totalIpRules}</span>
+        </div>
+        <div class="gx-metric-cell">
+          <span class="text-xs text-text-muted">{t('acl.authAccounts')}</span>
+          <span class="mt-2 text-2xl font-medium leading-none tabular-nums text-text">{totalAuthUsers}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="gx-bento-tile gx-bento-span-4 justify-between gap-4">
+      <h2 class="text-sm font-medium text-text">{t('acl.evalMode')}</h2>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <p class="text-xs text-text-muted">{t('acl.satisfyAny')}</p>
+          <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums text-text">{satisfyAnyCount}</p>
+        </div>
+        <div>
+          <p class="text-xs text-text-muted">{t('acl.satisfyAll')}</p>
+          <p class="mt-1.5 text-2xl font-medium leading-none tabular-nums text-text">{items.length - satisfyAnyCount}</p>
+        </div>
+      </div>
+      <p class="border-t border-hairline pt-3 text-xs leading-relaxed text-text-subtle">
+        {t('acl.evalModeDesc')}
+      </p>
+    </section>
   </div>
 
   <section class="gx-card overflow-hidden">
-    <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-4">
-      <div class="flex items-center gap-2">
-        <Icons name="lock" size={16} class="text-accent" />
-        <h2 class="text-base font-medium text-text">Daftar Access List</h2>
-      </div>
-      <span class="gx-chip-mono tabular-nums">{items.length} daftar</span>
+    <div class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+      <h2 class="text-sm font-medium text-text">{t('acl.listTitle')}</h2>
+      <span class="font-mono text-xs tabular-nums text-text-subtle">{t('acl.listCount', { count: items.length })}</span>
     </div>
 
     {#if loading}
-      <p class="p-5 text-sm text-text-muted">Memuat Access Lists…</p>
+      <p class="p-5 text-sm text-text-muted">{t('acl.loading')}</p>
     {:else if items.length === 0}
       <EmptyState
         icon="lock"
-        title="Belum ada Access List"
-        description="Buat daftar aturan IP/CIDR dan akun Basic Auth untuk melindungi Proxy Host sensitif."
+        title={t('acl.emptyTitle')}
+        description={t('acl.emptyDesc')}
+        actionLabel={readOnly ? undefined : t('acl.add')}
+        onAction={readOnly ? undefined : () => { editing = null; modalOpen = true; }}
       />
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div role="region" aria-label="Tabel Access Lists" tabindex="0" class="gx-table-wrap">
+      <div role="region" aria-label={t('acl.tableAria')} tabindex="0" class="gx-table-wrap">
         <table class="w-full border-collapse text-left text-sm">
           <thead>
             <tr>
-              <th scope="col" class="gx-th">Nama</th>
-              <th scope="col" class="gx-th">Mode evaluasi</th>
-              <th scope="col" class="gx-th">Aturan IP/CIDR</th>
-              <th scope="col" class="gx-th">Akun Basic Auth</th>
-              <th scope="col" class="gx-th text-right">Aksi</th>
+              <th scope="col" class="gx-th">{t('acl.colName')}</th>
+              <th scope="col" class="gx-th">{t('acl.colMode')}</th>
+              <th scope="col" class="gx-th">{t('acl.colIpRules')}</th>
+              <th scope="col" class="gx-th">{t('acl.colAuth')}</th>
+              <th scope="col" class="gx-th text-right">{t('acl.colActions')}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-hairline">
@@ -141,7 +178,7 @@
                 <td class="gx-td">
                   <StatusBadge
                     tone={item.satisfy_any ? 'neutral' : 'success'}
-                    label={item.satisfy_any ? 'Satisfy Any' : 'Satisfy All'}
+                    label={item.satisfy_any ? t('acl.satisfyAny') : t('acl.satisfyAll')}
                   />
                 </td>
                 <td class="gx-td">
@@ -156,7 +193,7 @@
                   {/if}
                 </td>
                 <td class="gx-td text-text-muted">
-                  {item.auth_usernames.length > 0 ? item.auth_usernames.join(', ') : 'Tidak ada'}
+                  {item.auth_usernames.length > 0 ? item.auth_usernames.join(', ') : t('common.none')}
                 </td>
                 <td class="gx-td text-right">
                   {#if !readOnly}
@@ -169,18 +206,18 @@
                         }}
                         class="gx-btn-outline"
                       >
-                        Edit
+                        {t('common.edit')}
                       </button>
                       <button
                         type="button"
                         onclick={() => (deleteTarget = item)}
                         class="gx-btn-ghost-danger"
                       >
-                        Hapus
+                        {t('common.delete')}
                       </button>
                     </div>
                   {:else}
-                    <span class="text-xs text-text-muted">Read-only</span>
+                    <span class="text-xs text-text-muted">{t('acl.readOnly')}</span>
                   {/if}
                 </td>
               </tr>
@@ -201,10 +238,10 @@
 
 <ConfirmAlert
   open={deleteTarget !== null}
-  title="Hapus Access List?"
-  body={deleteTarget ? `Access List "${deleteTarget.name}" akan dihapus permanen.` : ''}
-  consequences={['Host yang memakai Access List ini harus diperbarui jika masih aktif.']}
-  confirmLabel="Hapus Access List"
+  title={t('acl.deleteTitle')}
+  body={deleteTarget ? t('acl.deleteBody', { name: deleteTarget.name }) : ''}
+  consequences={[t('acl.deleteConsequence')]}
+  confirmLabel={t('acl.deleteConfirm')}
   danger
   onConfirm={handleDelete}
   onCancel={() => (deleteTarget = null)}

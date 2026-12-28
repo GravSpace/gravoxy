@@ -7,7 +7,8 @@
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
   import SelectField from '../ui/SelectField.svelte';
-  import { AUTOMATION_MODE_OPTIONS, ORIGIN_VALIDITY_OPTIONS } from './cert-options';
+  import { t } from '../i18n/index.svelte';
+  import { getAutomationModeOptions, getOriginValidityOptions } from './cert-options';
 
   type AutomationMode = 'letsencrypt_http01' | 'letsencrypt_dns_cf' | 'cloudflare_origin';
 
@@ -40,8 +41,10 @@
     mode === 'letsencrypt_http01' &&
       errors.some((e) => e.includes('404') || e.includes('unauthorized') || e.includes('https://')),
   );
+  const automationModeOptions = $derived(getAutomationModeOptions());
+  const originValidityOptions = $derived(getOriginValidityOptions());
   const credOptions = $derived([
-    { value: '', label: 'Pilih kredensial tersimpan…' },
+    { value: '', label: t('certs.auto.selectCred') },
     ...matchingCreds.map((cred) => ({
       value: cred.id,
       label: cred.label,
@@ -68,13 +71,13 @@
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean);
 
-    if (!label.trim()) errs.push('Label sertifikat wajib diisi.');
-    if (domains.length === 0) errs.push('Minimal satu domain wajib diisi.');
+    if (!label.trim()) errs.push(t('certs.auto.errLabel'));
+    if (domains.length === 0) errs.push(t('certs.auto.errDomains'));
     if (mode === 'letsencrypt_http01' && domains.some((d) => d.startsWith('*.'))) {
-      errs.push("Wildcard (*.domain) tidak didukung oleh Let's Encrypt HTTP-01; gunakan Cloudflare DNS-01.");
+      errs.push(t('certs.auto.errWildcard'));
     }
     if (mode !== 'letsencrypt_http01' && !credentialId) {
-      errs.push('Pilih kredensial Cloudflare yang sesuai.');
+      errs.push(t('certs.auto.errCred'));
     }
     if (errs.length > 0) {
       errors = errs;
@@ -103,7 +106,7 @@
       await onIssued();
       onClose();
     } catch (err) {
-      errors = [err instanceof Error ? err.message : 'Gagal menerbitkan sertifikat otomatis.'];
+      errors = [err instanceof Error ? err.message : t('certs.auto.errIssue')];
     } finally {
       saving = false;
     }
@@ -113,8 +116,8 @@
 <ModalShell
   bind:open
   icon="shield"
-  title="Terbitkan Sertifikat Otomatis"
-  description="Terbitkan sertifikat TLS melalui Let's Encrypt (HTTP-01 / DNS-01) atau Cloudflare Origin CA."
+  title={t('certs.auto.title')}
+  description={t('certs.auto.desc')}
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
@@ -125,7 +128,7 @@
     {#if showDnsFallback}
       <div class="gx-inset flex flex-wrap items-center justify-between gap-3 p-3 text-xs text-text-muted">
         <p class="flex-1 leading-relaxed">
-          Domain tampak dialihkan lewat HTTPS atau Cloudflare. Gunakan Cloudflare DNS-01 agar validasi berhasil tanpa mengekspos port 80/443 langsung.
+          {t('certs.auto.dnsFallbackDesc')}
         </p>
         <button
           type="button"
@@ -136,18 +139,18 @@
           }}
           class="gx-btn-outline shrink-0"
         >
-          Ganti ke Cloudflare DNS-01
+          {t('certs.auto.switchToDns')}
         </button>
       </div>
     {/if}
 
     <div>
-      <label for="auto-mode" class="block text-sm font-medium">Metode Penerbitan</label>
+      <label for="auto-mode" class="block text-sm font-medium">{t('certs.auto.method')}</label>
       <div class="mt-1">
         <SelectField
           id="auto-mode"
           value={mode}
-          options={AUTOMATION_MODE_OPTIONS}
+          options={automationModeOptions}
           onChange={(next) => {
             mode = next as AutomationMode;
             credentialId = '';
@@ -156,23 +159,23 @@
       </div>
     </div>
 
-    <div class="gx-inset border-l-2 border-l-accent p-3 text-xs leading-relaxed text-text-muted">
+    <div class="gx-callout-note">
       {#if mode === 'letsencrypt_http01'}
-        Pastikan domain mengarah ke IP publik server ini dan port <code class="text-text">80</code> dapat mencapai listener proxy Gravoxy. Domain lokal (<code class="text-text">.local</code> / IP privat) akan ditolak oleh Let's Encrypt.
+        {t('certs.auto.noteHttp01')}
       {:else if mode === 'letsencrypt_dns_cf'}
-        Gravoxy membuat record TXT <code class="text-text">_acme-challenge</code> otomatis lewat Cloudflare API dan menunggu propagasi DNS sebelum validasi.
+        {t('certs.auto.noteDns01')}
       {:else}
-        Memerlukan Cloudflare Origin CA Key (<code class="text-text">v1.0-...</code>). Sertifikat ini tepercaya oleh proxy Cloudflare (mode SSL Full Strict).
+        {t('certs.auto.noteOrigin')}
       {/if}
     </div>
 
     <Field>
-      <FieldLabel for="auto-label" class="block text-sm font-medium">Label Sertifikat</FieldLabel>
+      <FieldLabel for="auto-label" class="block text-sm font-medium">{t('certs.auto.label')}</FieldLabel>
       <Input id="auto-label" bind:value={label} placeholder="app.example.com" class="gx-input mt-1" />
     </Field>
 
     <Field>
-      <FieldLabel for="auto-domains" class="block text-sm font-medium">Daftar Domain (pisahkan koma)</FieldLabel>
+      <FieldLabel for="auto-domains" class="block text-sm font-medium">{t('certs.auto.domains')}</FieldLabel>
       <Input
         id="auto-domains"
         bind:value={domainsText}
@@ -181,16 +184,16 @@
       />
       <FieldDescription class="mt-1 text-xs text-text-muted">
         {#if mode === 'letsencrypt_http01'}
-          Hanya hostname publik valid (non-wildcard).
+          {t('certs.auto.domainsHttp01Hint')}
         {:else}
-          Mendukung domain apex maupun wildcard (<span class="font-mono">*.example.com</span>).
+          {t('certs.auto.domainsWildcardHint')}
         {/if}
       </FieldDescription>
     </Field>
 
     {#if mode !== 'letsencrypt_http01'}
       <div>
-        <label for="auto-cred" class="block text-sm font-medium">Kredensial Cloudflare</label>
+        <label for="auto-cred" class="block text-sm font-medium">{t('certs.auto.cred')}</label>
         <div class="mt-1">
           <SelectField id="auto-cred" bind:value={credentialId} options={credOptions} />
         </div>
@@ -199,12 +202,12 @@
 
     {#if mode === 'cloudflare_origin'}
       <div>
-        <label for="origin-days" class="block text-sm font-medium">Masa Berlaku (Hari)</label>
+        <label for="origin-days" class="block text-sm font-medium">{t('certs.auto.validity')}</label>
         <div class="mt-1">
           <SelectField
             id="origin-days"
             value={String(validityDays)}
-            options={ORIGIN_VALIDITY_OPTIONS}
+            options={originValidityOptions}
             onChange={(next) => (validityDays = Number(next))}
           />
         </div>
@@ -213,10 +216,10 @@
       <div class="gx-switch-group">
         <div class="gx-switch-row">
           <div>
-            <p class="text-sm font-medium">Perpanjangan Otomatis (Auto-Renew)</p>
-            <p class="text-xs text-text-muted">Perbarui otomatis sebelum masa berlaku berakhir</p>
+            <p class="text-sm font-medium">{t('certs.auto.autoRenew')}</p>
+            <p class="text-xs text-text-muted">{t('certs.auto.autoRenewDesc')}</p>
           </div>
-          <Switch checked={autoRenew} onCheckedChange={(v) => (autoRenew = v)} aria-label="Perpanjangan otomatis">
+          <Switch checked={autoRenew} onCheckedChange={(v) => (autoRenew = v)} aria-label={t('certs.auto.autoRenew')}>
             <SwitchThumb />
           </Switch>
         </div>
@@ -224,9 +227,9 @@
     {/if}
 
     <div class="gx-dialog-footer">
-      <button type="button" onclick={onClose} class="gx-btn-outline">Batal</button>
+      <button type="button" onclick={onClose} class="gx-btn-outline">{t('common.cancel')}</button>
       <button type="submit" disabled={saving} class="gx-btn-primary">
-        {saving ? 'Memproses ACME / API…' : 'Terbitkan Sertifikat'}
+        {saving ? t('certs.auto.submitting') : t('certs.auto.submit')}
       </button>
     </div>
   </form>

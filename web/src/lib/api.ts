@@ -1,6 +1,7 @@
 /**
  * Single API client keeping CSRF tokens strictly in memory.
  */
+import { t } from './i18n/index.svelte';
 import type {
   AccessListView,
   ApiError,
@@ -17,6 +18,7 @@ import type {
   IpRule,
   RevisionDetail,
   RevisionSummary,
+  NetworkPolicyInput,
   RuntimeLogEntry,
   SessionBody,
   StatusBody,
@@ -58,7 +60,7 @@ async function request<T>(path: string, init: RequestInit & { method?: string } 
   try {
     response = await fetch(path, { ...init, method, headers, credentials: 'same-origin' });
   } catch {
-    throw new RequestError('network', 'Tidak dapat menghubungi server. Periksa koneksi panel.');
+    throw new RequestError('network', t('app.networkError'));
   }
 
   if (response.status === 204) return undefined as T;
@@ -77,11 +79,13 @@ async function request<T>(path: string, init: RequestInit & { method?: string } 
     const err = parsed as Partial<ApiError> | null;
     if (response.status === 401) {
       csrfToken = null;
-      onUnauthenticated?.();
+      if (!(method === 'POST' && path === '/api/session')) {
+        onUnauthenticated?.();
+      }
     }
     throw new RequestError(
       (err?.code ?? 'internal') as ErrorCode,
-      err?.message ?? `Permintaan gagal (${response.status}).`,
+      err?.message ?? t('app.requestFailed', { status: response.status }),
       err?.correlation ?? '',
     );
   }
@@ -92,9 +96,20 @@ async function request<T>(path: string, init: RequestInit & { method?: string } 
 export const getStatus = () => request<StatusBody>('/api/status');
 export const getDashboard = () => request<DashboardSummary>('/api/dashboard');
 
-export function bootstrap(email: string, displayName: string, password: string) {
+export function bootstrap(
+  email: string,
+  displayName: string,
+  password: string,
+  bootstrapToken?: string,
+) {
+  const headers: Record<string, string> = {};
+  const cleanToken = bootstrapToken?.trim();
+  if (cleanToken) {
+    headers['x-bootstrap-token'] = cleanToken;
+  }
   return request<{ email: string }>('/api/bootstrap', {
     method: 'POST',
+    headers,
     body: JSON.stringify({ email, display_name: displayName, password }),
   });
 }
@@ -285,9 +300,45 @@ export const listRuntimeLogs = (params?: {
 };
 
 export const getSettings = () =>
-  request<{ settings: AppSettings; env_policy: EnvPolicySummary }>('/api/settings');
+  request<{ settings: AppSettings; env_policy: EnvPolicySummary | null }>('/api/settings');
 export const updateSettings = (settings: AppSettings) =>
   request<{ settings: AppSettings }>('/api/settings', {
     method: 'PUT',
     body: JSON.stringify(settings),
+  });
+export const generateBootstrapToken = () =>
+  request<{ token: string }>('/api/settings/bootstrap-token', { method: 'POST' });
+export const updateNetworkPolicy = (policy: NetworkPolicyInput) =>
+  request<{ env_policy: EnvPolicySummary }>('/api/settings/policy', {
+    method: 'PUT',
+    body: JSON.stringify(policy),
+  });
+export const resetNetworkPolicy = () =>
+  request<{ env_policy: EnvPolicySummary }>('/api/settings/policy', {
+    method: 'DELETE',
+  });
+export const validateRevision = (body: {
+  base?: string | null;
+  hosts: import('./types').HostDraft[];
+  streams?: import('./types').StreamView[];
+}) =>
+  request<{ valid: boolean; host_count: number; stream_count: number }>('/api/revisions/validate', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+export const changeOwnPassword = (current_password: string, new_password: string) =>
+  request<{ changed: boolean; relogin_required: boolean }>('/api/session/password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password, new_password }),
+  });
+export const listOwnSessions = () =>
+  request<{ sessions: import('./types').SessionSummary[] }>('/api/session/sessions');
+export const logoutOtherSessions = () =>
+  request<{ revoked: number }>('/api/session/logout-others', { method: 'POST' });
+export const exportBackup = () =>
+  request<import('./types').BackupBundle>('/api/backup/export');
+export const importBackup = (bundle: import('./types').BackupBundle) =>
+  request<{ settings_restored: boolean; draft_revision: string | null }>('/api/backup/import', {
+    method: 'POST',
+    body: JSON.stringify(bundle),
   });

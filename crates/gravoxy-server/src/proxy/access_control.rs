@@ -7,7 +7,7 @@ use base64::Engine;
 use gravoxy_core::access_list::{evaluate_ip, AccessAuthUser, AccessList};
 use hyper::header::{HeaderMap, AUTHORIZATION};
 
-use crate::auth::{constant_time_eq, verify_password};
+use crate::auth::{constant_time_eq, verify_password, verify_password_async};
 
 /// Decision from checking a request against a host's Access List.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,7 +23,33 @@ pub enum AccessVerdict {
     Unauthorized { attempted_user: Option<String> },
 }
 
+/// Evaluate `peer_ip` and request `headers` against `acl` without blocking Tokio workers.
+pub async fn evaluate_access_async(
+    acl: &AccessList,
+    peer_ip: IpAddr,
+    headers: &HeaderMap,
+) -> AccessVerdict {
+    let has_ip = !acl.clients.is_empty();
+    let has_auth = !acl.auth_users.is_empty();
+    if !has_ip && !has_auth {
+        return AccessVerdict::Allow {
+            strip_auth: !acl.pass_auth,
+            auth_user: None,
+        };
+    }
+
+    let ip_allowed = evaluate_ip(peer_ip, &acl.clients).unwrap_or(false);
+    let (auth_user, attempted_user) = if has_auth {
+        verify_basic_header_async(headers, &acl.auth_users).await
+    } else {
+        (None, None)
+    };
+    let strip_auth = !acl.pass_auth;
+    decide_verdict(has_ip, has_auth, acl.satisfy_any, ip_allowed, auth_user, attempted_user, strip_auth)
+}
+
 /// Evaluate `peer_ip` and request `headers` against `acl`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn evaluate_access(acl: &AccessList, peer_ip: IpAddr, headers: &HeaderMap) -> AccessVerdict {
     let has_ip = !acl.clients.is_empty();
     let has_auth = !acl.auth_users.is_empty();
@@ -37,10 +63,21 @@ pub fn evaluate_access(acl: &AccessList, peer_ip: IpAddr, headers: &HeaderMap) -
 
     let ip_allowed = evaluate_ip(peer_ip, &acl.clients).unwrap_or(false);
     let (auth_user, attempted_user) = verify_basic_header(headers, &acl.auth_users);
-    let auth_allowed = auth_user.is_some();
     let strip_auth = !acl.pass_auth;
+    decide_verdict(has_ip, has_auth, acl.satisfy_any, ip_allowed, auth_user, attempted_user, strip_auth)
+}
 
-    match (has_ip, has_auth, acl.satisfy_any) {
+fn decide_verdict(
+    has_ip: bool,
+    has_auth: bool,
+    satisfy_any: bool,
+    ip_allowed: bool,
+    auth_user: Option<String>,
+    attempted_user: Option<String>,
+    strip_auth: bool,
+) -> AccessVerdict {
+    let auth_allowed = auth_user.is_some();
+    match (has_ip, has_auth, satisfy_any) {
         (true, false, _) => {
             if ip_allowed {
                 AccessVerdict::Allow {
@@ -90,29 +127,50 @@ pub fn evaluate_access(acl: &AccessList, peer_ip: IpAddr, headers: &HeaderMap) -
     }
 }
 
+fn parse_basic_creds(headers: &HeaderMap) -> Option<(String, String)> {
+    let raw = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok())?;
+    let encoded = raw.strip_prefix("Basic ")?;
+    let decoded = B64.decode(encoded.trim()).ok()?;
+    let creds = std::str::from_utf8(&decoded).ok()?;
+    let (user, pass) = creds.split_once(':')?;
+    Some((user.to_string(), pass.to_string()))
+}
+
+async fn verify_basic_header_async(
+    headers: &HeaderMap,
+    users: &[AccessAuthUser],
+) -> (Option<String>, Option<String>) {
+    let Some((user, pass)) = parse_basic_creds(headers) else {
+        return (None, None);
+    };
+    let mut matched = false;
+    for entry in users {
+        if constant_time_eq(&entry.username, &user)
+            && verify_password_async(pass.clone(), entry.password_hash.clone()).await
+        {
+            matched = true;
+            break;
+        }
+    }
+    if matched {
+        (Some(user.clone()), Some(user))
+    } else {
+        (None, Some(user))
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn verify_basic_header(headers: &HeaderMap, users: &[AccessAuthUser]) -> (Option<String>, Option<String>) {
-    let Some(raw) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
-        return (None, None);
-    };
-    let Some(encoded) = raw.strip_prefix("Basic ") else {
-        return (None, None);
-    };
-    let Ok(decoded) = B64.decode(encoded.trim()) else {
-        return (None, None);
-    };
-    let Ok(creds) = std::str::from_utf8(&decoded) else {
-        return (None, None);
-    };
-    let Some((user, pass)) = creds.split_once(':') else {
+    let Some((user, pass)) = parse_basic_creds(headers) else {
         return (None, None);
     };
     let matched = users
         .iter()
-        .any(|entry| constant_time_eq(&entry.username, user) && verify_password(pass, &entry.password_hash));
+        .any(|entry| constant_time_eq(&entry.username, &user) && verify_password(&pass, &entry.password_hash));
     if matched {
-        (Some(user.to_string()), Some(user.to_string()))
+        (Some(user.clone()), Some(user))
     } else {
-        (None, Some(user.to_string()))
+        (None, Some(user))
     }
 }
 

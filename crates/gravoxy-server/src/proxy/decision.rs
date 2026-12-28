@@ -1,5 +1,6 @@
 //! Pure routing decisions over an immutable snapshot.
 
+use gravoxy_core::custom_config::CustomDirectives;
 use gravoxy_core::load_balance::LoadBalanceConfig;
 use gravoxy_core::routing::{HostType, RedirectConfig};
 use gravoxy_core::snapshot::Snapshot;
@@ -29,6 +30,10 @@ pub enum Decision {
         load_balance: Option<LoadBalanceConfig>,
         access_list: Option<String>,
         websockets: bool,
+        block_exploits: bool,
+        hsts: bool,
+        custom_config: Option<String>,
+        parsed_custom: Option<Box<CustomDirectives>>,
     },
 }
 
@@ -112,6 +117,10 @@ pub fn decide_request(
             load_balance: route.load_balance.clone(),
             access_list: route.access_list.as_ref().map(ToString::to_string),
             websockets: route.websockets,
+            block_exploits: route.block_exploits,
+            hsts: route.hsts,
+            custom_config: route.custom_config.clone(),
+            parsed_custom: route.parsed_custom.clone().map(Box::new),
         },
     }
 }
@@ -130,11 +139,24 @@ fn build_redirect(cfg: &RedirectConfig, path_and_query: &str, is_tls: bool) -> D
     }
 }
 
-fn looks_like_exploit(path_and_query: &str) -> bool {
+/// Check conservative exploit and sensitive-file probe patterns.
+pub(crate) fn looks_like_exploit(path_and_query: &str) -> bool {
     let lower = path_and_query.to_ascii_lowercase();
-    lower.contains('\0')
+    let path_only = lower.split(['?', '#']).next().unwrap_or(&lower);
+    let sensitive_path = path_only == "/.env"
+        || path_only.starts_with("/.env.")
+        || path_only.starts_with("/.git/")
+        || path_only == "/.git"
+        || path_only.ends_with("/wp-config.php")
+        || path_only.contains("/.htaccess");
+    let traversal = lower.contains('\0')
         || lower.contains("%00")
         || lower.contains("/../")
+        || lower.contains("\\..\\")
         || lower.contains("..%2f")
+        || lower.contains("..%5c")
         || lower.contains("%2e%2e/")
+        || lower.contains("%2e%2e%2f")
+        || lower.contains("%252e%252e");
+    sensitive_path || traversal
 }

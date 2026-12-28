@@ -1,25 +1,30 @@
+import { t } from '../i18n/index.svelte';
 import type { SelectOption } from '../ui/SelectField.svelte';
 
-export const AUTOMATION_MODE_OPTIONS: readonly SelectOption[] = [
-  {
-    value: 'letsencrypt_http01',
-    label: "Let's Encrypt — HTTP-01 Challenge",
-    description: 'Verifikasi domain melalui listener port 80 publik',
-  },
-  {
-    value: 'letsencrypt_dns_cf',
-    label: "Let's Encrypt — DNS-01 via Cloudflare Token",
-    description: 'Mendukung wildcard dan domain di balik proxy Cloudflare',
-  },
-  {
-    value: 'cloudflare_origin',
-    label: 'Cloudflare Origin CA',
-    description: 'Sertifikat origin hingga 15 tahun untuk SSL Full Strict',
-  },
-];
+export function getAutomationModeOptions(): readonly SelectOption[] {
+  return [
+    {
+      value: 'letsencrypt_http01',
+      label: t('certs.opt.http01Label'),
+      description: t('certs.opt.http01Desc'),
+    },
+    {
+      value: 'letsencrypt_dns_cf',
+      label: t('certs.opt.dns01Label'),
+      description: t('certs.opt.dns01Desc'),
+    },
+    {
+      value: 'cloudflare_origin',
+      label: t('certs.opt.originLabel'),
+      description: t('certs.opt.originDesc'),
+    },
+  ];
+}
 
-export const ORIGIN_VALIDITY_OPTIONS: readonly SelectOption[] = [
-  { value: '365', label: '1 tahun (365 hari)' },
-  { value: '1095', label: '3 tahun (1095 hari)' },
-  { value: '5475', label: '15 tahun (5475 hari)' },
-];
+export function getOriginValidityOptions(): readonly SelectOption[] {
+  return [
+    { value: '365', label: t('certs.opt.valid365') },
+    { value: '1095', label: t('certs.opt.valid1095') },
+    { value: '5475', label: t('certs.opt.valid5475') },
+  ];
+}

@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { DashboardSummary, Screen } from '../types';
+  import Icons from '../ui/Icons.svelte';
 
   interface Props {
     events: DashboardSummary['recent_audit'];
@@ -15,20 +17,25 @@
   }
 </script>
 
-<aside class="gx-card flex h-full flex-col p-5">
+<aside class="gx-bento-tile flex h-full flex-col p-5">
   <div class="flex items-center justify-between gap-2 border-b border-hairline pb-3">
-    <h2 class="text-base font-medium text-text">Aktivitas Terbaru</h2>
+    <div class="flex items-center gap-2.5">
+      <span class="gx-bento-icon-box">
+        <Icons name="audit" size={14} />
+      </span>
+      <h2 class="text-base font-medium text-text">{t('dash.audit.title')}</h2>
+    </div>
     <button
       type="button"
       onclick={() => onNavigate('audit')}
       class="inline-flex min-h-11 cursor-pointer items-center rounded-control px-2.5 text-xs font-medium text-accent transition-colors hover:bg-surface-inset"
     >
-      Lihat semua
+      {t('dash.audit.viewAll')}
     </button>
   </div>
 
   {#if events.length === 0}
-    <p class="py-6 text-sm text-text-muted">Belum ada catatan aktivitas terbaru.</p>
+    <p class="py-6 text-sm text-text-muted">{t('dash.audit.empty')}</p>
   {:else}
     <ul class="divide-y divide-hairline">
       {#each events.slice(0, 6) as ev (ev.id)}

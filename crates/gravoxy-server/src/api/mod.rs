@@ -1,9 +1,11 @@
 //! Admin API: router, session middleware, and handlers.
 
+pub mod account;
 pub mod access_lists;
 pub mod analytics;
 pub mod audit;
 pub mod auth;
+pub mod backup;
 pub mod certificates;
 pub mod credentials;
 pub mod dashboard;
@@ -11,6 +13,7 @@ pub mod hosts;
 pub mod logs;
 pub mod origin;
 pub mod revisions;
+mod session_guard;
 pub mod settings;
 pub mod status;
 #[cfg(test)]
@@ -25,8 +28,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use gravoxy_core::error::{Code, Error};
-use gravoxy_core::policy::Network;
-use gravoxy_core::{StreamPortPolicy, UpstreamPolicy};
 use libsql::Connection;
 
 use crate::acme::ChallengeRegistry;
@@ -35,6 +36,7 @@ use crate::analytics::AnalyticsSink;
 use crate::config::Config;
 use crate::proxy::log_sink::LogSink;
 use crate::proxy::stream::StreamSupervisor;
+use crate::runtime_policy::RuntimePolicy;
 use crate::runtime_settings::RuntimeSettings;
 use crate::snapshot_store::SnapshotStore;
 
@@ -49,24 +51,23 @@ pub type Resolver = Arc<dyn Fn(&str) -> Vec<std::net::IpAddr> + Send + Sync>;
 pub struct AppState {
     pub db: Connection,
     pub snapshots: Arc<SnapshotStore>,
-    pub policy: Arc<UpstreamPolicy>,
-    pub stream_ports: Arc<StreamPortPolicy>,
-    pub allowed_origins: Arc<Vec<String>>,
-    pub explicit_allowed_origins: bool,
+    pub runtime_policy: Arc<RuntimePolicy>,
     pub tls_dir: PathBuf,
     pub secrets_dir: PathBuf,
     pub resolver: Resolver,
-    pub secure_cookie: bool,
+    pub cookie_secure: crate::config::CookieSecureMode,
+    pub admin_is_loopback: bool,
+    pub bootstrap_token: Option<Arc<String>>,
     pub tls_cache: Arc<crate::tls_listener::CertificateCache>,
     pub challenges: ChallengeRegistry,
     pub logs: LogSink,
     pub analytics: AnalyticsSink,
     pub runtime_settings: Arc<RuntimeSettings>,
-    pub trusted_proxies: Arc<Vec<Network>>,
     pub geo: Arc<GeoResolver>,
     pub streams: Arc<StreamSupervisor>,
     pub admin_addr: String,
     pub proxy_addr: String,
+    pub proxy_tls_addr: Option<String>,
 }
 
 impl AppState {
@@ -81,17 +82,14 @@ impl AppState {
         logs: LogSink,
         analytics: AnalyticsSink,
         runtime_settings: Arc<RuntimeSettings>,
-        trusted_proxies: Arc<Vec<Network>>,
+        runtime_policy: Arc<RuntimePolicy>,
         geo: Arc<GeoResolver>,
         streams: Arc<StreamSupervisor>,
     ) -> Self {
         Self {
             db,
             snapshots,
-            policy: Arc::new(config.upstream_policy.clone()),
-            stream_ports: Arc::new(config.stream_ports.clone()),
-            allowed_origins: Arc::new(config.allowed_origins.clone()),
-            explicit_allowed_origins: config.explicit_allowed_origins,
+            runtime_policy,
             tls_dir: config.tls_dir(),
             secrets_dir: config.secrets_dir(),
             resolver: Arc::new(|host: &str| {
@@ -101,17 +99,19 @@ impl AppState {
                     .map(|iter| iter.map(|addr| addr.ip()).collect())
                     .unwrap_or_default()
             }),
-            secure_cookie: !config.admin_addr.ip().is_loopback(),
+            cookie_secure: config.cookie_secure,
+            admin_is_loopback: config.admin_addr.ip().is_loopback(),
+            bootstrap_token: config.bootstrap_token.clone().map(Arc::new),
             tls_cache,
             challenges,
             logs,
             analytics,
             runtime_settings,
-            trusted_proxies,
             geo,
             streams,
             admin_addr: config.admin_addr.to_string(),
             proxy_addr: config.proxy_addr.to_string(),
+            proxy_tls_addr: config.proxy_tls_addr.map(|addr| addr.to_string()),
         }
     }
 }
@@ -122,6 +122,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/status", get(status::status))
         .route("/api/bootstrap", get(status::bootstrap_state).post(auth::bootstrap))
         .route("/api/session", get(auth::current_session).post(auth::login).delete(auth::logout))
+        .route("/api/session/password", post(account::change_password))
+        .route("/api/session/sessions", get(account::list_sessions))
+        .route("/api/session/logout-others", post(account::logout_others))
+        .route("/api/backup/export", get(backup::export))
+        .route("/api/backup/import", post(backup::import))
         .route("/api/dashboard", get(dashboard::summary))
         .route("/api/analytics/overview", get(analytics::overview))
         .route("/api/analytics/events", get(analytics::events))
@@ -163,13 +168,21 @@ pub fn router(state: AppState) -> Router {
             "/api/revisions",
             get(revisions::list_revisions).post(revisions::create_revision),
         )
+        .route("/api/revisions/validate", post(revisions::validate_revision))
         .route("/api/revisions/{id}", get(revisions::show_revision))
         .route("/api/revisions/{id}/activate", post(revisions::activate))
         .route("/api/revisions/{id}/rollback", post(revisions::rollback))
         .route("/api/audit-events", get(audit::list_audit))
         .route("/api/logs", get(logs::list))
         .route("/api/settings", get(settings::get).put(settings::update))
+        .route(
+            "/api/settings/policy",
+            put(settings::update_policy).delete(settings::reset_policy),
+        )
+        .route("/api/settings/bootstrap-token", post(settings::generate_bootstrap_token))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), origin::origin_guard))
         .layer(axum::extract::DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(axum::middleware::from_fn(origin::security_headers))
         .with_state(state)
 }
 

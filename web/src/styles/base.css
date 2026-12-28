@@ -8,8 +8,39 @@
     background: var(--token-surface);
     color: var(--token-text);
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     -webkit-text-size-adjust: 100%;
     text-rendering: optimizeLegibility;
+  }
+
+  * {
+    min-width: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--token-scroll-thumb) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: var(--token-scroll-thumb);
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--token-scroll-thumb-hover);
+  }
+
+  code,
+  kbd {
+    font-family: var(--font-mono);
   }
 
   body {
@@ -19,15 +50,6 @@
     color: var(--token-text);
     font-size: 14px;
     line-height: 1.5;
-  }
-
-  * {
-    min-width: 0;
-  }
-
-  code,
-  kbd {
-    font-family: var(--font-mono);
   }
 
   code {

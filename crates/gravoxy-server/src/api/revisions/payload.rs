@@ -67,6 +67,10 @@ pub(crate) struct HostInput {
     pub certificate: Option<String>,
     #[serde(default)]
     pub force_https: bool,
+    #[serde(default)]
+    pub hsts: bool,
+    #[serde(default)]
+    pub custom_config: Option<String>,
     #[serde(default = "true_by_default")]
     pub enabled: bool,
 }
@@ -150,6 +154,12 @@ pub(crate) fn build_payload_with_streams(
             .map(CertificateId::new)
             .transpose()?;
         host.force_https = input.force_https;
+        host.hsts = input.hsts;
+        host.custom_config = input
+            .custom_config
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(ToString::to_string);
         host.enabled = input.enabled;
         out.push(host);
     }
@@ -187,10 +197,11 @@ pub(crate) async fn revalidate(
         payload.access_lists.clone()
     };
     let resolver = state.resolver.clone();
+    let policy_snap = state.runtime_policy.snapshot();
     let ctx = ValidationContext {
         certificates: &certificates,
-        policy: &state.policy,
-        stream_ports: Some(&state.stream_ports),
+        policy: &policy_snap.upstream_policy,
+        stream_ports: Some(&policy_snap.stream_ports),
         access_lists: &acls,
         resolved: resolver.as_ref(),
         now,

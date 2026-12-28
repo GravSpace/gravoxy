@@ -69,6 +69,38 @@ pub fn verify_password(password: &str, encoded: &str) -> bool {
         .is_ok()
 }
 
+/// Hash a password off the Tokio async worker pool.
+pub async fn hash_password_async(password: String) -> Result<String> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|_| anyhow::anyhow!("password hashing task failed"))?
+}
+
+/// Verify a password off the Tokio async worker pool.
+pub async fn verify_password_async(password: String, encoded: String) -> bool {
+    tokio::task::spawn_blocking(move || verify_password(&password, &encoded))
+        .await
+        .unwrap_or(false)
+}
+
+/// Perform a dummy Argon2id verification to equalize timing when a user is absent.
+pub async fn dummy_verify_async(password: String) {
+    static DUMMY_HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let encoded = DUMMY_HASH
+        .get_or_init(|| hash_password("gravoxy-timing-dummy-value").unwrap_or_default())
+        .clone();
+    if !encoded.is_empty() {
+        let _ = verify_password_async(password, encoded).await;
+    }
+}
+
+/// Generate a cryptographically random hex token (32 bytes = 64 hex chars).
+pub fn generate_bootstrap_token() -> String {
+    let mut raw = [0u8; 32];
+    OsRng.fill_bytes(&mut raw);
+    hex::encode(raw)
+}
+
 /// SHA-256 of a token, hex encoded. Used for storage and lookup.
 pub fn hash_token(token: &str) -> String {
     let mut hasher = Sha256::new();
@@ -200,6 +232,83 @@ pub async fn rotate_csrf(conn: &Connection, token_hash: &str) -> Result<String> 
         .context("rotate session csrf")?;
     anyhow::ensure!(result > 0, "session expired before csrf rotation");
     Ok(csrf)
+}
+
+/// Summary row for a user's active session (never includes raw tokens or hashes).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub created_at: String,
+    pub idle_expires: String,
+    pub absolute_expires: String,
+    pub current: bool,
+}
+
+/// List active sessions belonging to `user_id`.
+pub async fn list_user_sessions(
+    conn: &Connection,
+    user_id: &str,
+    current_token_hash: &str,
+    now: OffsetDateTime,
+) -> Result<Vec<SessionSummary>> {
+    let stamp = now.format(&time::format_description::well_known::Rfc3339)?;
+    let mut rows = conn
+        .query(
+            "SELECT token_hash, created_at, idle_expires, absolute_expires
+             FROM sessions
+             WHERE user_id = ?1 AND idle_expires > ?2 AND absolute_expires > ?2
+             ORDER BY created_at DESC",
+            (user_id, stamp.as_str()),
+        )
+        .await
+        .context("list user sessions")?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let th: String = row.get(0)?;
+        let current = constant_time_eq(&th, current_token_hash);
+        let id = th.chars().take(12).collect::<String>();
+        out.push(SessionSummary {
+            id,
+            created_at: row.get(1)?,
+            idle_expires: row.get(2)?,
+            absolute_expires: row.get(3)?,
+            current,
+        });
+    }
+    Ok(out)
+}
+
+/// Revoke every active session for `user_id` except `keep_token_hash`.
+pub async fn delete_other_sessions(
+    conn: &Connection,
+    user_id: &str,
+    keep_token_hash: &str,
+) -> Result<u64> {
+    conn.execute(
+        "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+        (user_id, keep_token_hash),
+    )
+    .await
+    .context("delete other sessions")
+}
+
+/// Periodically remove expired sessions and login attempt rows older than 24 hours.
+pub async fn prune_stale_auth_rows(conn: &Connection, now: OffsetDateTime) -> Result<()> {
+    let now_rfc = now.format(&time::format_description::well_known::Rfc3339)?;
+    let cutoff_rfc = (now - Duration::hours(24)).format(&time::format_description::well_known::Rfc3339)?;
+    conn.execute(
+        "DELETE FROM sessions WHERE idle_expires <= ?1 OR absolute_expires <= ?1",
+        libsql::params![now_rfc.clone()],
+    )
+    .await
+    .context("prune expired sessions")?;
+    conn.execute(
+        "DELETE FROM login_attempts WHERE occurred_at < ?1",
+        libsql::params![cutoff_rfc],
+    )
+    .await
+    .context("prune stale login attempts")?;
+    Ok(())
 }
 
 /// Delete one session (logout).

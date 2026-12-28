@@ -52,6 +52,12 @@ pub struct ProxyHost {
     pub certificate: Option<CertificateId>,
     /// Send plain HTTP to HTTPS. Only valid with a usable certificate (FR-03).
     pub force_https: bool,
+    /// Emit `Strict-Transport-Security` header on HTTPS responses.
+    #[serde(default)]
+    pub hsts: bool,
+    /// Optional safe declarative custom config (NPM-inspired directives).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_config: Option<String>,
     /// Disabled hosts stay in the revision without serving traffic.
     pub enabled: bool,
 }
@@ -71,6 +77,8 @@ impl ProxyHost {
             block_exploits: false,
             certificate: None,
             force_https: false,
+            hsts: false,
+            custom_config: None,
             enabled: true,
         }
     }
@@ -125,6 +133,7 @@ pub struct Revision {
     /// Operator who saved it.
     pub actor: String,
     /// When it was written.
+    #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     /// Immutable content of the revision.
     pub payload: RevisionPayload,
@@ -144,6 +153,7 @@ pub enum ApplyState {
     /// This revision is committed and serving.
     Active {
         /// When the snapshot pointer was swapped.
+        #[serde(with = "time::serde::rfc3339")]
         activated_at: OffsetDateTime,
     },
     /// Preparation or commit failed; the previous snapshot keeps serving.
@@ -230,6 +240,15 @@ fn validate_host_entry(host: &ProxyHost, ctx: &ValidationContext<'_>) -> Result<
             || payload_has_acl(acl_id, ctx.access_lists);
         if !exists {
             return Err(Error::new(Code::NotFound, "access list does not exist"));
+        }
+    }
+
+    if let Some(raw) = &host.custom_config {
+        if !raw.trim().is_empty() {
+            if host.host_type != HostType::Proxy {
+                return Err(invalid("custom configuration is only supported on proxy hosts"));
+            }
+            crate::custom_config::parse_custom_config(raw)?;
         }
     }
 
@@ -417,5 +436,26 @@ mod tests {
         let applying = ApplyState::Applying { serving: Some(rev.clone()) };
         assert_eq!(applying.serving(), Some(&rev));
         assert!(!applying.is_active());
+    }
+
+    #[test]
+    fn revision_and_active_state_serialize_timestamps_as_rfc3339() {
+        let at = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(3661);
+        let rev = Revision {
+            id: RevisionId::generate(),
+            parent: None,
+            actor: "admin@example.com".to_string(),
+            created_at: at,
+            payload: RevisionPayload::new(Vec::new()),
+        };
+        let rev_json = serde_json::to_value(&rev).unwrap();
+        assert_eq!(rev_json["created_at"], "1970-01-01T01:01:01Z");
+
+        let state = ApplyState::Active { activated_at: at };
+        let state_json = serde_json::to_value(&state).unwrap();
+        assert_eq!(state_json["activated_at"], "1970-01-01T01:01:01Z");
+
+        let decoded: Revision = serde_json::from_value(rev_json).unwrap();
+        assert_eq!(decoded.created_at, at);
     }
 }

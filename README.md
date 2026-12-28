@@ -1,133 +1,134 @@
 # Gravoxy
 
-Panel privat untuk mengelola proxy host: hostname eksak ke satu upstream, revisi
-imutabel, penerapan atomik, dan audit teredaksi. Trafik publik tetap dilayani dari
-snapshot valid terakhir walau database putus.
+A private reverse proxy control plane with immutable revisions, atomic snapshots, and redacted audit trails. Public traffic keeps being served from the last valid on-disk snapshot even if the database becomes unreachable.
 
-Implementasi dari [PRD](docs/PRD.md), [Arsitektur](docs/SYSTEM_ARCHITECTURE.md),
-[Keamanan](docs/SECURITY.md), dan [Design System](docs/DESIGN_SYSTEM.md).
+Design docs: [PRD](docs/PRD.md) · [Architecture](docs/SYSTEM_ARCHITECTURE.md) · [Security](docs/SECURITY.md) · [Design System](docs/DESIGN_SYSTEM.md) · [Brand Guidelines](docs/BRAND_GUIDELINES.md)
 
+## Features
+
+- **Routing & L4 Streams:** Exact-host Proxy, Load Balance (`round_robin`, `ip_hash`, `least_conn` with passive failover), Redirect, 404 Not Found, and TCP/UDP Stream forwarding.
+- **Declarative Custom Config DSL:** Safe per-host directives (`proxy_set_header`, `add_header`, `remove_header`, `client_max_body_size`, proxy timeouts, `allow`/`deny`, `rewrite`, `redirect`, and single-level `location /prefix { ... }`) validated strictly before saving.
+- **TLS & Certificates:** SNI-based certificate selection, ACME Let's Encrypt (HTTP-01 & DNS-01 Cloudflare), Cloudflare Origin CA, manual import, auto-renewal scheduler, and optional SSRF-safe expiry/failure webhook.
+- **Security & RBAC:** Multi-user accounts (`admin`, `operator`, `viewer`), Access Lists (Basic Auth & IP/CIDR), self-service password change & session revocation, per-host rate limiting, and hot-reloadable network policy with immutable SSRF guardrails.
+- **Observability & Portability:** Non-blocking access analytics with optional offline GeoLite2 City/ASN MMDB lookup, IP anonymization, audit logs with revision diffs, redacted runtime logs, JSON backup/restore (draft import), dark/light themes, and English/Indonesian UI.
+
+## Repository Layout
+
+```text
+crates/gravoxy-core     Pure domain logic: hostnames, policy, DSL parser, revisions, snapshots
+crates/gravoxy-server   Admin API, HTTP/TLS/L4 proxy data plane, ACME, analytics, libSQL store
+web/                    Svelte 5 + Tailwind v4 + ui-sdk SPA, served by the Rust binary
+scripts/                Local dev runner, macOS pf helper, and real-browser QA checks
 ```
-crates/gravoxy-core     domain murni: hostname, kebijakan upstream, revisi, snapshot
-crates/gravoxy-server   API admin, data plane proxy, TLS/SNI, sesi
-web/                    Svelte 5 + Tailwind v4, disajikan oleh server Rust
-scripts/                dev runner dan pemeriksaan UI di browser
+
+## Quick Start
+
+### Option 1: Docker Compose (Recommended)
+
+```bash
+cp .env.example .env          # optional: customize ports, networks, or origins
+docker compose up -d          # pulls ghcr.io/gravspace/gravoxy:latest
+# or build from source:
+docker compose up -d --build
 ```
 
-## Menjalankan
+- Admin panel: `http://127.0.0.1:8787` (bound to host loopback by default via `GRAVOXY_ADMIN_BIND`).
+- Public proxy: host ports `80` (HTTP) and `443` (TLS) mapped to container ports `80` and `443`. Docker Engine 20.10+ enables unprivileged port binding per container namespace, allowing `USER 10001:10001` with `cap_drop: [ALL]`. On older kernels, switch container ports to `8088`/`8443` in `docker-compose.yml`.
+- First-run setup token: `docker compose logs gravoxy` shows the one-time token generated when `GRAVOXY_BOOTSTRAP_AUTO_TOKEN=1` and no admin exists yet. To generate a manual token for `GRAVOXY_BOOTSTRAP_TOKEN`:
+
+  ```bash
+  docker compose run --rm gravoxy --generate-bootstrap-token
+  ```
+
+- Offline GeoIP (optional): place `GeoLite2-City.mmdb` and/or `GeoLite2-ASN.mmdb` under `./geoip/` and uncomment the read-only mounts in `docker-compose.yml` (targeting `/data/geoip/`).
+- Data persistence: stored in the named volume `gravoxy-data` mounted at `/data`. Log rotation defaults to `json-file` (`10m` × 3).
+
+### Option 2: Native Local Development
 
 ```bash
 npm --prefix web install
+cp .env.example .env          # optional local overrides
 ./scripts/dev.sh
 ```
 
-Lalu buka <http://127.0.0.1:8787> **dari mesin yang menjalankan Gravoxy**: bootstrap
-administrator hanya diterima dari loopback, dan hanya sekali.
-
-Data (database, snapshot, kunci TLS) berada di `./data` secara bawaan.
-
-## Konfigurasi
-
-| Variabel | Bawaan | Arti |
-|---|---|---|
-| `GRAVOXY_DATA_DIR` | `./data` | Database, snapshot, dan material TLS |
-| `GRAVOXY_ADMIN_ADDR` | `127.0.0.1:8787` | Listener admin; menolak non-loopback tanpa `GRAVOXY_ALLOW_PUBLIC_ADMIN=1` |
-| `GRAVOXY_PROXY_ADDR` | `0.0.0.0:8088` | Listener publik |
-| `GRAVOXY_UPSTREAM_NETWORKS` | `10.0.0.0/8,192.168.0.0/16` | Allowlist tujuan |
-| `GRAVOXY_UPSTREAM_PORTS` | `80,443,8080,8443` | Port tujuan yang diizinkan |
-| `GRAVOXY_ALLOWED_ORIGINS` | turunan dari `ADMIN_ADDR` | Origin yang boleh melakukan mutasi |
-| `GRAVOXY_STATIC_DIR` | `web/dist` | Hasil build SPA |
-| `GRAVOXY_ALLOW_PUBLIC_ADMIN` | — | Set `1` hanya bila TLS terminator sudah di depan listener admin |
-
-Kebijakan upstream berasal dari konfigurasi operator, bukan dari database: sesi admin
-yang disusupi tidak dapat memperluas jangkauan jaringannya sendiri (SEC-03).
-
-## Model keamanan, ringkas
-
-- **Bootstrap** hanya dari loopback, sekali. Tidak ada kredensial bawaan.
-- **Password** Argon2id dengan salt acak. **Sesi** token opaque; database hanya
-  menyimpan hash-nya. Cookie `HttpOnly`, `SameSite=Strict`, `Secure` bila tidak di
-  loopback.
-- **Mutasi** memerlukan `Origin` yang cocok dan token CSRF yang terikat sesi. Bila
-  database tidak terjangkau, validasi sesi gagal tertutup: sesi tidak dipercaya dari
-  cache.
-- **Tujuan upstream** diperiksa dua kali: saat revisi divalidasi, dan terhadap alamat
-  yang benar-benar dihubungi. Metadata cloud, link-local, dan listener Gravoxy sendiri
-  selalu ditolak. Loopback tetap boleh, karena homelab biasanya mem-proxy layanan di
-  `127.0.0.1`; yang dilarang adalah listener Gravoxy sendiri.
-- **Header forwarding** dari klien publik dibuang dan dibentuk ulang dari koneksi.
-  Redirect upstream tidak diikuti.
-- **TLS** memilih sertifikat lewat SNI. Nama yang tidak dikenal menggagalkan handshake;
-  tidak ada sertifikat bawaan. SNI dan `Host` yang tidak cocok ditolak.
-- **Tanpa rahasia di log, audit, atau respons**: impor sertifikat mengembalikan
-  metadata saja, dan detail audit hanya memuat id dan jumlah.
-
-## Revisi, penerapan, dan pemulihan
-
-1. Draf disimpan sebagai revisi **imutabel**. Tersimpan ≠ aktif: tidak ada trafik yang
-   berubah.
-2. Selisih ditampilkan sebelum diterapkan.
-3. Penerapan menulis snapshot ke file sementara, `fsync`, lalu `rename` atomik,
-   kemudian menukar pointer di memori. Rename adalah titik commit; penukaran pointer
-   tidak melakukan I/O sehingga tidak dapat gagal secara normal.
-4. Rollback membuat **revisi baru** dari versi lama lalu menerapkannya, sehingga
-   riwayat tetap append-only dan validasi berjalan ulang. Sertifikat yang sudah
-   dicabut tetap ditolak.
-5. Saat database putus, mutasi ditolak dan trafik tetap memakai snapshot valid
-   terakhir. Tanpa snapshot valid, listener publik menjawab `503` untuk semua
-   permintaan.
-
-## Pengujian
+Then open `http://127.0.0.1:8787` from the same machine. On macOS, bind non-root to `127.0.0.1:8088` and `127.0.0.1:8443` in `.env` and forward ports 80/443 on loopback using the dedicated `pf` anchor helper:
 
 ```bash
-cargo test --workspace          # 187 test
+sudo ./scripts/pf-dev.sh enable
+sudo ./scripts/pf-dev.sh status
+sudo ./scripts/pf-dev.sh disable
+```
+
+All runtime data (database, snapshots, TLS material, secrets, logs) is stored under `./data` by default.
+
+## Configuration
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GRAVOXY_DATA_DIR` | `./data` (`/data` in Docker) | Directory for DB, snapshots, TLS keys, secrets, logs, and `geoip/` |
+| `GRAVOXY_ADMIN_ADDR` | `127.0.0.1:8787` | Admin listener; refuses non-loopback without `GRAVOXY_ALLOW_PUBLIC_ADMIN=1` |
+| `GRAVOXY_PROXY_ADDR` | `0.0.0.0:8088` (`:80` in Docker) | Public listener (`HttpOnly` if `GRAVOXY_PROXY_TLS_ADDR` is set, else HTTP+TLS multiplex) |
+| `GRAVOXY_PROXY_TLS_ADDR` | empty (`0.0.0.0:443` in Docker) | Optional dedicated TLS listener (`TlsOnly`) |
+| `GRAVOXY_ALLOW_PUBLIC_ADMIN` | — | Set `1` only when TLS terminates in front of the admin listener |
+| `GRAVOXY_UPSTREAM_NETWORKS` | `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | Allowed upstream CIDRs (ENV default; overridable live in Settings) |
+| `GRAVOXY_UPSTREAM_PORTS` | `80,443,8080,8443` | Allowed upstream ports (ENV default; overridable live in Settings) |
+| `GRAVOXY_STREAM_PORTS` | empty (disabled) | Allowed L4 stream ports, supports `start-end` ranges |
+| `GRAVOXY_TRUSTED_PROXIES` | empty (`peer.ip()` only) | Reverse-proxy CIDRs allowed to supply `X-Forwarded-*` headers |
+| `GRAVOXY_ALLOWED_ORIGINS` | derived from `ADMIN_ADDR` | Exact browser origins allowed for state-changing admin requests |
+| `GRAVOXY_STATIC_DIR` | `web/dist` (`/app/web/dist` in Docker) | Built SPA directory (falls back to `<data_dir>/public`) |
+| `GRAVOXY_GEOIP_CITY_DB` | `<data_dir>/geoip/GeoLite2-City.mmdb` | Optional MaxMind City MMDB path (`GRAVOXY_GEOIP_DB` alias supported) |
+| `GRAVOXY_GEOIP_ASN_DB` | `<data_dir>/geoip/GeoLite2-ASN.mmdb` | Optional MaxMind ASN MMDB path |
+| `GRAVOXY_COOKIE_SECURE` | `auto` | Session cookie `Secure` flag: `auto`, `true`, or `false` |
+| `GRAVOXY_BOOTSTRAP_TOKEN` | empty | Optional one-time token required via `X-Bootstrap-Token` on `POST /api/bootstrap` |
+| `GRAVOXY_BOOTSTRAP_AUTO_TOKEN` | — (`1` in Docker Compose) | Set `1` to generate and log a one-time bootstrap token when no admin exists |
+| `GRAVOXY_SEED_DEMO` | — | Set `1` to seed demo analytics/audit/ACL data on startup (non-production) |
+| `RUST_LOG` | `info` | `tracing_subscriber` `EnvFilter` expression |
+
+### CLI Flags
+
+- `gravoxy-server --generate-bootstrap-token` — prints a fresh 256-bit hex token and exits.
+- `gravoxy-server --seed-demo` — seeds demo analytics, audit events, and access lists, then exits.
+
+## Security Model
+
+- **First-run bootstrap:** Loopback-only once when no bootstrap token is configured (and rejects forwarded requests). When `GRAVOXY_BOOTSTRAP_TOKEN` or `GRAVOXY_BOOTSTRAP_AUTO_TOKEN=1` is active, `POST /api/bootstrap` requires a constant-time match on `X-Bootstrap-Token`. No default credentials exist.
+- **Passwords & sessions:** Argon2id password hashing with random salts; opaque session tokens stored hashed in libSQL. Cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` per `GRAVOXY_COOKIE_SECURE` (`auto` enables `Secure` when `admin_addr` is non-loopback or behind a trusted proxy sending `X-Forwarded-Proto: https`).
+- **CSRF & fail-closed auth:** Mutating requests require a matching `Origin` and session-bound CSRF token. If the database is unreachable, session checks fail closed. Admin HTML responses include strict `security_headers`.
+- **Upstream policy & guardrails:** Network/port/stream/origin policy defaults come from ENV and may be hot-reloaded via an audited DB override in **Settings → Network & Domain**. Immutable guardrails always block metadata/reserved IPs, `/0` CIDRs, port `0`, and Gravoxy's own proxy/TLS listeners. Proxying the admin listener requires explicit `allow_admin_self_proxy` opt-in.
+- **Forwarding & TLS:** Client-supplied forwarding headers are stripped and rebuilt from the connection (`X-Forwarded-Host` is validated against CRLF; `X-Forwarded-For` is only trusted from `GRAVOXY_TRUSTED_PROXIES`). Upstream redirects are not followed. TLS selects certificates strictly by SNI with no fallback certificate and rejects mismatched SNI/`Host`.
+- **Redacted outputs:** Certificates, private keys, API tokens, and password hashes are never returned in API listings, audit details, runtime logs, or JSON backups.
+
+## Revisions & Atomic Apply
+
+1. Draft changes are saved as **immutable** revisions — saving does not alter live traffic.
+2. Diff review compares the candidate revision against the currently serving snapshot.
+3. Applying writes a snapshot to a temporary file, calls `fsync`, performs an atomic `rename`, and swaps the in-memory pointer.
+4. Rollbacks create a **new revision** from an older snapshot and re-run full validation (revoked certificates remain rejected).
+5. If the database drops, mutations fail closed while the proxy keeps serving the last valid snapshot (or returns `503` if none exists).
+
+## Verification & Testing
+
+```bash
+cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-npm --prefix web run check       # svelte-check, strict
-npm --prefix web run build       # build SPA
+npm --prefix web run check
+npm --prefix web run build
 ```
 
-Pemeriksaan UI berjalan di Chrome sungguhan terhadap build dan server sungguhan:
+Real-browser end-to-end checks (against a running server with Google Chrome installed):
 
 ```bash
-# server harus sudah berjalan; butuh Google Chrome
-node scripts/flow.mjs    # alur: draf -> simpan -> tinjau -> terapkan -> trafik
-node scripts/audit.mjs   # kontras, ukuran target sentuh, urutan heading, fokus, 320px
+node scripts/flow.mjs    # draft -> save -> review -> apply -> live traffic
+node scripts/audit.mjs   # contrast, touch targets, heading order, focus, 320px layout
 ```
 
-`flow.mjs` membuktikan dua hal yang mudah diklaim tanpa bukti: revisi tersimpan
-**tidak** mengubah trafik, dan trafik benar-benar dilayani setelah diterapkan.
+## Known Limits
 
-## Batas yang diketahui
-
-Ini MVP yang jujur tentang apa yang belum ada:
-
-- **Satu administrator, satu node.** Multi-user, multi-tenant, dan HA di luar cakupan
-  PRD.
-- **ACME terbatas pada Let's Encrypt.** HTTP-01 (in-memory challenge) dan DNS-01
-  Cloudflare didukung bersama Cloudflare Origin CA; DNS-01 untuk provider lain belum.
-  Revoke menandai metadata, menghapus material, dan memanggil `revokeCert` ke CA.
-- **Tanpa wildcard routing.** Cakupan wildcard pada sertifikat didukung (RFC 6125,
-  satu label); routing wildcard tidak.
-- **Body upstream dibuffer** hingga 16 MB, bukan di-stream. Cukup untuk MVP; relay
-  streaming adalah langkah berikutnya.
-- **TLS masuk hanya HTTP/1.1** di atas listener publik; h2 belum dinegosiasikan.
-- **Rekonsiliasi startup** memuat snapshot dari disk sebagai sumber kebenaran. Bila
-  proses mati setelah rename tetapi sebelum commit database, snapshot menang dan status
-  ditandai tidak konsisten di `/api/status` untuk ditinjau operator.
-- **TLS listener admin** tidak diterminasi oleh proses ini. Binary menolak bind
-  non-loopback kecuali operator menyatakan terminator sudah ada.
-
-## Verifikasi yang sudah dijalankan
-
-- 187 test Rust, `clippy -D warnings` bersih, `svelte-check` 0 error.
-- End-to-end lewat curl: bootstrap, login, CSRF, duplikat hostname, allowlist port dan
-  jaringan, revisi tersimpan tidak merutekan, aktivasi, host tak dikenal 404, mati
-  tanpa snapshot 503.
-- End-to-end lewat browser: 12 langkah alur UI lulus; audit aksesibilitas tanpa temuan
-  di 4 layar × 4 lebar, terang dan gelap.
-- TLS: sertifikat dipilih lewat SNI, SNI tak dikenal ditolak, SNI/Host tak cocok
-  ditolak, redirect ke HTTPS 308.
-- Bug yang ditemukan dan diperbaiki selama verifikasi ini: absolute-form dikirim ke
-  upstream (menyebabkan 404 pada origin normal), `diff` melaporkan host tak berubah
-  sebagai berubah, sertifikat tercabut tetap tersaji dari cache, dan SNI tidak
-  dibandingkan dengan `Host`.
+- Single-node architecture (no multi-node clustering or HA sync yet).
+- ACME automation currently supports Let's Encrypt (HTTP-01 and Cloudflare DNS-01) plus Cloudflare Origin CA; other DNS providers are not implemented yet.
+- Wildcard certificates are supported (single-label RFC 6125), but wildcard host routing is not.
+- Request/response bodies are buffered within configured limits rather than streamed end-to-end.
+- Public TLS ingress negotiates HTTP/1.1 only (HTTP/2 is not yet enabled).
+- The admin listener does not terminate TLS directly; place a TLS terminator or Gravoxy self-proxy with HTTPS in front of non-loopback admin access.

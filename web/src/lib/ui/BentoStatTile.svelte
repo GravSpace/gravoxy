@@ -8,7 +8,8 @@
     meta?: string;
     icon?: IconName;
     tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger';
-    span?: '3' | '4' | '6';
+    span?: 'auto' | '3' | '4' | '5' | '6' | '7' | '8';
+    featured?: boolean;
     onclick?: () => void;
     active?: boolean;
   }
@@ -20,6 +21,7 @@
     icon,
     tone = 'default',
     span = '3',
+    featured = false,
     onclick,
     active = false,
   }: Props = $props();
@@ -36,46 +38,62 @@
             : 'text-text',
   );
 
-  const spanClass = $derived(`gx-bento-span-${span}`);
+  const spanClass = $derived(span === 'auto' ? '' : `gx-bento-span-${span}`);
+  const surfaceClass = $derived(
+    active
+      ? 'gx-bento-tile-accent'
+      : featured
+        ? 'gx-bento-tile-hero'
+        : '',
+  );
+  const iconClass = $derived(
+    tone === 'accent' || active ? 'text-accent' : 'text-text-subtle',
+  );
 </script>
 
 {#if onclick}
   <button
     type="button"
     {onclick}
-    class="gx-bento-tile {spanClass} min-h-28 cursor-pointer justify-between text-left hover:border-border hover:bg-surface-inset {active
-      ? 'border-accent bg-accent-soft'
-      : ''}"
+    class="gx-bento-tile gx-bento-tile-interactive {spanClass} {surfaceClass} min-h-[6.5rem] justify-between"
   >
     <span class="flex w-full items-center justify-between gap-2 text-xs font-medium text-text-muted">
       <span>{label}</span>
       {#if icon}
-        <Icons name={icon} size={15} class={tone === 'accent' || active ? 'text-accent' : 'text-text-muted'} />
+        <Icons name={icon} size={14} class={iconClass} />
       {/if}
     </span>
-    <div class="mt-4">
-      <span class="block text-2xl font-medium leading-none tabular-nums tracking-tight sm:text-3xl {valueColor}">
+    <div class="mt-3">
+      <span
+        class="block font-medium leading-none tabular-nums tracking-[-0.025em] {featured
+          ? 'text-3xl sm:text-[2rem]'
+          : 'text-2xl'} {valueColor}"
+      >
         {value}
       </span>
       {#if meta}
-        <span class="mt-2 block text-xs tabular-nums text-text-muted">{meta}</span>
+        <span class="mt-1.5 block text-xs tabular-nums text-text-subtle">{meta}</span>
       {/if}
     </div>
   </button>
 {:else}
-  <div class="gx-bento-tile {spanClass} min-h-28 justify-between">
+  <div class="gx-bento-tile {spanClass} {surfaceClass} min-h-[6.5rem] justify-between">
     <div class="flex items-center justify-between gap-2 text-xs font-medium text-text-muted">
       <span>{label}</span>
       {#if icon}
-        <Icons name={icon} size={15} class={tone === 'accent' ? 'text-accent' : 'text-text-muted'} />
+        <Icons name={icon} size={14} class={iconClass} />
       {/if}
     </div>
-    <div class="mt-4">
-      <p class="text-2xl font-medium leading-none tabular-nums tracking-tight sm:text-3xl {valueColor}">
+    <div class="mt-3">
+      <p
+        class="font-medium leading-none tabular-nums tracking-[-0.025em] {featured
+          ? 'text-3xl sm:text-[2rem]'
+          : 'text-2xl'} {valueColor}"
+      >
         {value}
       </p>
       {#if meta}
-        <p class="mt-2 text-xs tabular-nums text-text-muted">{meta}</p>
+        <p class="mt-1.5 text-xs tabular-nums text-text-subtle">{meta}</p>
       {/if}
     </div>
   </div>

@@ -17,6 +17,7 @@ mod bootstrap;
 mod config;
 mod db;
 mod proxy;
+mod runtime_policy;
 mod runtime_settings;
 mod seed;
 mod snapshot_store;
@@ -32,10 +33,16 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let config = config::Config::from_env().context("read configuration")?;
+    if std::env::args().any(|arg| arg == "--generate-bootstrap-token") {
+        println!("{}", auth::generate_bootstrap_token());
+        return Ok(());
+    }
+
+    let mut config = config::Config::from_env().context("read configuration")?;
     tracing::info!(
         admin = %config.admin_addr,
         proxy = %config.proxy_addr,
+        proxy_tls = ?config.proxy_tls_addr,
         data = %config.data_dir.display(),
         "gravoxy starting"
     );
@@ -52,6 +59,15 @@ async fn main() -> Result<()> {
     db::migrate(&conn).await?;
     if let Err(err) = acme::purge_revoked_material(&conn, &config.tls_dir()).await {
         tracing::warn!(error = %err, "failed to purge revoked certificate material");
+    }
+
+    if config.bootstrap_token.is_none()
+        && config.bootstrap_auto_token
+        && !bootstrap::admin_exists(&conn).await.unwrap_or(true)
+    {
+        let token = auth::generate_bootstrap_token();
+        tracing::warn!(bootstrap_token = %token, "generated one-time bootstrap token (set X-Bootstrap-Token to complete initial setup)");
+        config.bootstrap_token = Some(token);
     }
 
     let (snapshots, warning) = snapshot_store::SnapshotStore::open(&config.snapshot_dir())?;
@@ -81,7 +97,13 @@ async fn main() -> Result<()> {
     let logs = proxy::log_sink::LogSink::with_dir(config.logs_dir());
     let initial_settings = store::settings::load_settings(&conn).await.unwrap_or_default();
     let runtime_settings = Arc::new(runtime_settings::RuntimeSettings::from_settings(&initial_settings));
-    let trusted_proxies = Arc::new(config.trusted_proxies.clone());
+    let saved_policy = store::policy::load_policy_override(&conn)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "failed to load stored network policy override; using env defaults");
+            None
+        });
+    let runtime_policy = Arc::new(runtime_policy::RuntimePolicy::new(&config, saved_policy));
     if std::env::var("GRAVOXY_SEED_DEMO").as_deref() == Ok("1") {
         let report = seed::seed_demo(&conn, &geo, Some(&logs)).await?;
         tracing::info!(
@@ -95,11 +117,12 @@ async fn main() -> Result<()> {
     let analytics = analytics::AnalyticsSink::spawn(conn.clone(), Arc::clone(&runtime_settings));
     let streams = Arc::new(proxy::stream::StreamSupervisor::default());
     let lb = Arc::new(proxy::load_balancer::LbRuntime::default());
+    let rate_limiter = Arc::new(proxy::rate_limit::RateLimiter::default());
 
     if let Some(active_snap) = snapshots.current() {
         streams.reconcile(
             active_snap.streams.clone(),
-            Arc::new(config.upstream_policy.clone()),
+            Arc::clone(&runtime_policy),
             logs.clone(),
         );
     }
@@ -111,6 +134,25 @@ async fn main() -> Result<()> {
         challenges.clone(),
         Arc::clone(&tls_cache),
     );
+    proxy::health_check::spawn_health_checker(
+        Arc::clone(&snapshots),
+        Arc::clone(&runtime_policy),
+        Arc::clone(&lb),
+        logs.clone(),
+    );
+    {
+        let cleanup_db = conn.clone();
+        let cleanup_rl = Arc::clone(&rate_limiter);
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3600));
+            loop {
+                ticker.tick().await;
+                let now = time::OffsetDateTime::now_utc();
+                let _ = auth::prune_stale_auth_rows(&cleanup_db, now).await;
+                cleanup_rl.prune();
+            }
+        });
+    }
 
     let state = api::AppState::from_config(
         &config,
@@ -121,7 +163,7 @@ async fn main() -> Result<()> {
         logs.clone(),
         analytics.clone(),
         Arc::clone(&runtime_settings),
-        Arc::clone(&trusted_proxies),
+        Arc::clone(&runtime_policy),
         Arc::clone(&geo),
         Arc::clone(&streams),
     );
@@ -139,6 +181,7 @@ async fn main() -> Result<()> {
         admin
     };
 
+    let app = app.layer(axum::middleware::from_fn(api::origin::security_headers));
     let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let listener = tokio::net::TcpListener::bind(config.admin_addr)
         .await
@@ -153,17 +196,35 @@ async fn main() -> Result<()> {
     ));
     let proxy_state = proxy::ProxyState {
         snapshots: Arc::clone(&snapshots),
-        policy: Arc::new(config.upstream_policy.clone()),
         tls: Some(sni),
         challenges,
         lb,
+        rate_limiter,
         logs,
         analytics,
         runtime_settings,
-        trusted_proxies,
+        runtime_policy,
         geo,
     };
-    let proxy_handle = tokio::spawn(proxy::serve(config.proxy_addr, proxy_state, shutdown_rx));
+    let proxy_mode = if config.proxy_tls_addr.is_some() {
+        proxy::ListenerMode::HttpOnly
+    } else {
+        proxy::ListenerMode::Auto
+    };
+    let proxy_handle = tokio::spawn(proxy::serve_with_mode(
+        config.proxy_addr,
+        proxy_state.clone(),
+        proxy_mode,
+        shutdown_rx.clone(),
+    ));
+    let proxy_tls_handle = config.proxy_tls_addr.map(|tls_addr| {
+        tokio::spawn(proxy::serve_with_mode(
+            tls_addr,
+            proxy_state,
+            proxy::ListenerMode::TlsOnly,
+            shutdown_rx,
+        ))
+    });
 
     let admin_result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -174,6 +235,11 @@ async fn main() -> Result<()> {
     streams.shutdown();
     if let Ok(Err(err)) = proxy_handle.await {
         tracing::error!(error = %err, "proxy listener failed");
+    }
+    if let Some(handle) = proxy_tls_handle {
+        if let Ok(Err(err)) = handle.await {
+            tracing::error!(error = %err, "proxy TLS listener failed");
+        }
     }
 
     admin_result

@@ -62,6 +62,11 @@ impl Network {
         format!("{}/{}", self.base, self.prefix)
     }
 
+    /// Prefix length in bits.
+    pub const fn prefix(&self) -> u8 {
+        self.prefix
+    }
+
     fn prefix_match(base: &[u8], candidate: &[u8], prefix: u8) -> bool {
         let full = usize::from(prefix / 8);
         let bits = prefix % 8;
@@ -127,22 +132,62 @@ impl UpstreamPolicy {
         &self.ports
     }
 
+    /// Comma-separated summary of allowed ports for error messages.
+    pub fn format_allowed_ports(&self) -> String {
+        const MAX_SHOWN: usize = 16;
+        let shown: Vec<String> = self
+            .ports
+            .iter()
+            .take(MAX_SHOWN)
+            .map(u16::to_string)
+            .collect();
+        if self.ports.len() > MAX_SHOWN {
+            format!(
+                "{}, +{} more",
+                shown.join(", "),
+                self.ports.len() - MAX_SHOWN
+            )
+        } else {
+            shown.join(", ")
+        }
+    }
+
+    fn is_denied_listener(&self, addr: IpAddr, port: u16) -> bool {
+        self.denied.iter().any(|listener| {
+            listener.port() == port
+                && (listener.ip() == addr
+                    || (listener.ip().is_unspecified() && is_loopback_addr(addr)))
+        })
+    }
+
     /// Validate an upstream against the policy without resolving DNS.
     ///
     /// # Errors
     /// Returns 422 naming the reason, never echoing credentials (SEC-05).
     pub fn check(&self, upstream: &Upstream, resolved: &[IpAddr]) -> Result<()> {
-        if !self.ports.contains(&upstream.port) {
-            return Err(invalid(format!(
-                "upstream port {} is not in the operator allowlist",
-                upstream.port
-            )));
-        }
-
         let candidates: Vec<IpAddr> = match upstream.literal_ip() {
             Some(ip) => vec![ip],
             None => resolved.to_vec(),
         };
+
+        // Report self-listener targets before the port allowlist error so
+        // operators do not needlessly add Gravoxy's own port to env config.
+        if candidates
+            .iter()
+            .any(|ip| !is_reserved(*ip) && self.is_denied_listener(*ip, upstream.port))
+        {
+            return Err(invalid(
+                "upstream points at Gravoxy's own listener and cannot be proxied",
+            ));
+        }
+
+        if !self.ports.contains(&upstream.port) {
+            return Err(invalid(format!(
+                "upstream port {} is not in the operator allowlist (set GRAVOXY_UPSTREAM_PORTS; allowed: {})",
+                upstream.port,
+                self.format_allowed_ports()
+            )));
+        }
 
         if candidates.is_empty() {
             return Err(invalid("upstream host has no usable address"));
@@ -174,11 +219,7 @@ impl UpstreamPolicy {
             ));
         }
         if let Some(port) = port {
-            if self
-                .denied
-                .iter()
-                .any(|listener| listener.port() == port && listener.ip() == addr)
-            {
+            if self.is_denied_listener(addr, port) {
                 return Err(invalid(
                     "upstream points at Gravoxy's own listener and cannot be proxied",
                 ));
@@ -190,6 +231,15 @@ impl UpstreamPolicy {
             ));
         }
         Ok(())
+    }
+}
+
+fn is_loopback_addr(addr: IpAddr) -> bool {
+    match addr {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
     }
 }
 
@@ -296,6 +346,13 @@ mod tests {
         let own = Upstream::parse("http://127.0.0.1:8787").unwrap_or_else(|_| unreachable!());
         let err = pol.check(&own, &[IpAddr::from([127, 0, 0, 1])]).unwrap_err();
         assert!(err.message.contains("own listener"));
+
+        let wildcard_pol = UpstreamPolicy::new(&["127.0.0.0/8".to_string()], &[8088])
+            .unwrap_or_else(|_| unreachable!())
+            .deny_listeners(&["0.0.0.0:8088".parse().unwrap_or_else(|_| unreachable!())]);
+        assert!(wildcard_pol
+            .check_address_on_port(IpAddr::from([127, 0, 0, 1]), Some(8088))
+            .is_err());
     }
 
     #[test]
@@ -306,6 +363,24 @@ mod tests {
         assert!(policy().check(&up, &[]).is_err());
         let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap_or_else(|_| unreachable!());
         assert!(policy().check_address(mapped).is_err());
+    }
+
+    #[test]
+    fn check_should_report_env_var_and_allowed_ports_when_port_denied() {
+        let bad_port = Upstream::parse("http://203.0.113.10:8787").unwrap_or_else(|_| unreachable!());
+        let err = policy().check(&bad_port, &[]).unwrap_err();
+        assert!(err.message.contains("GRAVOXY_UPSTREAM_PORTS"));
+        assert!(err.message.contains("80, 443, 8080"));
+    }
+
+    #[test]
+    fn check_should_report_own_listener_even_when_port_not_allowlisted() {
+        let pol = UpstreamPolicy::new(&["127.0.0.0/8".to_string()], &[80, 443, 8080])
+            .unwrap_or_else(|_| unreachable!())
+            .deny_listeners(&["127.0.0.1:8787".parse().unwrap_or_else(|_| unreachable!())]);
+        let own = Upstream::parse("http://127.0.0.1:8787").unwrap_or_else(|_| unreachable!());
+        let err = pol.check(&own, &[]).unwrap_err();
+        assert!(err.message.contains("own listener"));
     }
 
     #[test]

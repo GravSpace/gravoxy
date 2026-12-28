@@ -2,24 +2,25 @@
   import { Field, FieldDescription, FieldLabel } from '@ui-sdk/svelte/field';
   import { Input } from '@ui-sdk/svelte/input';
   import * as api from '../api';
+  import { t } from '../i18n/index.svelte';
   import type { CredentialProvider, CredentialView } from '../types';
   import InlineError from '../ui/InlineError.svelte';
   import ModalShell from '../ui/ModalShell.svelte';
   import PasswordField from '../ui/PasswordField.svelte';
   import SelectField from '../ui/SelectField.svelte';
 
-  const providerOptions = [
+  const providerOptions = $derived([
     {
       value: 'cloudflare_dns_token',
-      label: 'Cloudflare DNS API Token',
-      description: 'Untuk tantangan ACME DNS-01 (izin Zone:DNS:Edit)',
+      label: t('certs.creds.dnsLabel'),
+      description: t('certs.creds.dnsDesc'),
     },
     {
       value: 'cloudflare_origin_key',
-      label: 'Cloudflare Origin CA Key',
-      description: 'Untuk menerbitkan sertifikat Origin CA 15 tahun',
+      label: t('certs.creds.originLabel'),
+      description: t('certs.creds.originDesc'),
     },
-  ];
+  ]);
 
   interface Props {
     open: boolean;
@@ -50,8 +51,8 @@
   async function addCredential(event: SubmitEvent) {
     event.preventDefault();
     const errs: string[] = [];
-    if (!label.trim()) errs.push('Label kredensial wajib diisi.');
-    if (secret.trim().length < 8) errs.push('Token atau Origin CA Key tampak terlalu pendek.');
+    if (!label.trim()) errs.push(t('certs.creds.errLabel'));
+    if (secret.trim().length < 8) errs.push(t('certs.creds.errSecret'));
     if (errs.length > 0) {
       errors = errs;
       return;
@@ -71,7 +72,7 @@
       zoneHint = '';
       await onChanged();
     } catch (err) {
-      errors = [err instanceof Error ? err.message : 'Gagal menyimpan kredensial.'];
+      errors = [err instanceof Error ? err.message : t('certs.creds.errSave')];
     } finally {
       busy = false;
     }
@@ -84,7 +85,7 @@
       await api.deleteCredential(id);
       await onChanged();
     } catch (err) {
-      errors = [err instanceof Error ? err.message : 'Gagal menghapus kredensial.'];
+      errors = [err instanceof Error ? err.message : t('certs.creds.errDelete')];
     } finally {
       busy = false;
     }
@@ -94,8 +95,8 @@
 <ModalShell
   bind:open
   icon="key"
-  title="Kredensial Cloudflare (DNS Token & Origin Key)"
-  description="Rahasia disimpan di direktori terlindungi server (mode 0600) dan tidak pernah ditampilkan kembali."
+  title={t('certs.creds.title')}
+  description={t('certs.creds.desc')}
   onOpenChange={(next) => {
     if (!next) onClose();
   }}
@@ -105,7 +106,7 @@
 
     {#if credentials.length > 0}
       <div class="space-y-2">
-        <p class="text-sm font-medium">Kredensial Tersimpan</p>
+        <p class="text-sm font-medium">{t('certs.creds.stored')}</p>
         <ul class="gx-inset divide-y divide-hairline">
           {#each credentials as cred (cred.id)}
             <li class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
@@ -122,7 +123,7 @@
                 onclick={() => remove(cred.id)}
                 class="gx-btn-ghost-danger"
               >
-                Hapus
+                {t('common.delete')}
               </button>
             </li>
           {/each}
@@ -131,13 +132,13 @@
     {/if}
 
     <form onsubmit={addCredential} class="space-y-4">
-      <div class="flex items-center justify-between gap-2 border-b border-hairline pb-2">
-        <p class="text-sm font-semibold">Tambah Kredensial Baru</p>
+      <div class="border-b border-hairline pb-2">
+        <p class="text-[13px] font-medium text-text">{t('certs.creds.addNew')}</p>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-2">
         <div>
-          <label for="cred-provider" class="block text-sm font-medium">Tipe Kredensial</label>
+          <label for="cred-provider" class="block text-sm font-medium">{t('certs.creds.provider')}</label>
           <div class="mt-1">
             <SelectField
               id="cred-provider"
@@ -148,34 +149,34 @@
           </div>
         </div>
         <Field>
-          <FieldLabel for="cred-label" class="block text-sm font-medium">Label</FieldLabel>
+          <FieldLabel for="cred-label" class="block text-sm font-medium">{t('certs.creds.label')}</FieldLabel>
           <Input id="cred-label" bind:value={label} placeholder="CF Zone DNS Edit" class="gx-input mt-1" />
         </Field>
       </div>
 
       <Field>
-        <FieldLabel for="cred-secret" class="block text-sm font-medium">API Token / Origin CA Key</FieldLabel>
+        <FieldLabel for="cred-secret" class="block text-sm font-medium">{t('certs.creds.secret')}</FieldLabel>
         <PasswordField
           id="cred-secret"
           bind:value={secret}
           placeholder="v1.0-..."
           mono
-          toggleLabel="Lihat atau sembunyikan rahasia"
+          toggleLabel={t('certs.creds.toggleSecret')}
         />
       </Field>
 
       <Field>
-        <FieldLabel for="cred-zone" class="block text-sm font-medium">Petunjuk Zone (Opsional)</FieldLabel>
+        <FieldLabel for="cred-zone" class="block text-sm font-medium">{t('certs.creds.zoneHint')}</FieldLabel>
         <Input id="cred-zone" bind:value={zoneHint} placeholder="example.com" class="gx-input mt-1" />
         <FieldDescription class="mt-1 text-xs text-text-muted">
-          Untuk DNS-01 gunakan scoped API Token dengan izin Zone:DNS:Edit.
+          {t('certs.creds.zoneDesc')}
         </FieldDescription>
       </Field>
 
       <div class="gx-dialog-footer">
-        <button type="button" onclick={onClose} class="gx-btn-outline">Tutup</button>
+        <button type="button" onclick={onClose} class="gx-btn-outline">{t('common.close')}</button>
         <button type="submit" disabled={busy} class="gx-btn-primary">
-          {busy ? 'Menyimpan…' : 'Simpan Kredensial'}
+          {busy ? t('certs.creds.saving') : t('certs.creds.save')}
         </button>
       </div>
     </form>

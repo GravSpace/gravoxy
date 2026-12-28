@@ -1,3 +1,5 @@
+import { intlLocale, t } from '../i18n/index.svelte';
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
@@ -12,24 +14,26 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatNumber(n: number): string {
-  return new Intl.NumberFormat('id-ID').format(Math.max(0, n));
+  return new Intl.NumberFormat(intlLocale()).format(Math.max(0, n));
 }
 
 export function formatDelta(current: number, previous: number, windowLabel: string): string {
   if (previous <= 0) {
-    return current > 0 ? `+${formatNumber(current)} baru (${windowLabel} lalu: 0)` : `Stabil vs ${windowLabel} lalu`;
+    return current > 0
+      ? t('analytics.delta.new', { count: formatNumber(current), window: windowLabel })
+      : t('analytics.delta.stable', { window: windowLabel });
   }
   const pct = Math.round(((current - previous) / previous) * 100);
   const sign = pct > 0 ? '+' : '';
-  return `${sign}${pct}% vs ${windowLabel} lalu`;
+  return t('analytics.delta.pct', { sign, pct, window: windowLabel });
 }
 
 export function formatBucketTick(epochSecs: number, bucketSecs: number): string {
   const d = new Date(epochSecs * 1000);
   if (bucketSecs >= 86_400) {
-    return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
+    return d.toLocaleDateString(intlLocale(), { day: '2-digit', month: 'short' });
   }
-  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 export function outcomeTone(outcome: string): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -42,25 +46,25 @@ export function outcomeTone(outcome: string): 'success' | 'warning' | 'danger' |
 export function outcomeLabel(outcome: string): string {
   switch (outcome) {
     case 'proxied':
-      return 'Proxied';
+      return t('analytics.outcome.proxied');
     case 'redirect':
-      return 'Redirect';
+      return t('analytics.outcome.redirect');
     case 'blocked_acl':
-      return 'ACL Ditolak';
+      return t('analytics.outcome.blocked_acl');
     case 'blocked_exploit':
-      return 'Exploit Diblokir';
+      return t('analytics.outcome.blocked_exploit');
     case 'unauthorized':
-      return '401 Auth';
+      return t('analytics.outcome.unauthorized');
     case 'not_found':
-      return '404 Host';
+      return t('analytics.outcome.not_found');
     case 'unknown_unavailable':
-      return '503 Unknown';
+      return t('analytics.outcome.unknown_unavailable');
     case 'ambiguous':
-      return 'SNI/Host Salah';
+      return t('analytics.outcome.ambiguous');
     case 'upstream_error':
-      return 'Upstream Error';
+      return t('analytics.outcome.upstream_error');
     case 'not_ready':
-      return 'Belum Siap';
+      return t('analytics.outcome.not_ready');
     default:
       return outcome;
   }

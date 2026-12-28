@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { toast } from '@ui-sdk/svelte/toast';
+  import { t } from '../i18n/index.svelte';
   import BentoStatTile from '../ui/BentoStatTile.svelte';
   import Icons from '../ui/Icons.svelte';
   import InlineError from '../ui/InlineError.svelte';
@@ -58,7 +60,9 @@
         originTab = 'referers';
       }
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Gagal memuat data analitik.';
+      const msg = err instanceof Error ? err.message : t('analytics.loadError');
+      error = msg;
+      toast.error(msg);
     } finally {
       loading = false;
     }
@@ -106,8 +110,8 @@
 
 <section class="gx-enter space-y-5">
   <PageHeader
-    title="Analytics"
-    subtitle="Siapa yang mengakses, domain & path teratas, asal jaringan/GeoIP, agent, IP klien, serta status trafik proxy."
+    title={t('analytics.title')}
+    subtitle={t('analytics.subtitle')}
   >
     {#snippet actions()}
       <div class="inline-flex rounded-control border border-hairline bg-surface-inset p-0.5">
@@ -132,7 +136,7 @@
         <Icons name="audit" size={15} />
         <span>JSON</span>
       </a>
-      <button type="button" onclick={() => loadAll(offset)} class="gx-btn-outline" aria-label="Segarkan analitik">
+      <button type="button" onclick={() => loadAll(offset)} class="gx-btn-outline" aria-label={t('analytics.refreshAria')}>
         <Icons name="refresh" size={15} />
       </button>
     {/snippet}
@@ -148,41 +152,48 @@
 
   {#if overview && overview.dropped_events > 0}
     <div role="status" class="gx-bento-tile border-status-warning bg-status-warning-bg py-3 text-xs text-status-warning">
-      {formatNumber(overview.dropped_events)} event dilewati karena antrean analitik sempat penuh (data plane tetap tidak terblokir).
+      {t('analytics.droppedEvents', { count: formatNumber(overview.dropped_events) })}
     </div>
   {/if}
 
   {#if loading && !overview}
-    <p class="text-sm text-text-muted" role="status">Memuat ringkasan analitik…</p>
+    <p class="text-sm text-text-muted" role="status">{t('analytics.loading')}</p>
   {:else if overview}
     <div class="gx-bento">
       <BentoStatTile
-        label="Total permintaan"
+        label={t('analytics.tile.requests')}
         value={formatNumber(overview.totals.requests)}
         meta={formatDelta(overview.totals.requests, overview.totals.prev_requests, overview.window)}
         icon="activity"
         tone="accent"
+        featured
+        span="4"
       />
-      <BentoStatTile
-        label="IP klien unik"
-        value={formatNumber(overview.totals.unique_ips)}
-        meta={formatDelta(overview.totals.unique_ips, overview.totals.prev_unique_ips, overview.window)}
-        icon="global"
-      />
-      <BentoStatTile
-        label="Diblokir / 401"
-        value={formatNumber(overview.totals.blocked)}
-        meta={formatDelta(overview.totals.blocked, overview.totals.prev_blocked, overview.window)}
-        icon="shield"
-        tone={overview.totals.blocked > 0 ? 'warning' : 'default'}
-        onclick={() => applyFilter('status_class', '4xx')}
-      />
-      <BentoStatTile
-        label="Latensi & Bandwidth"
-        value="{overview.totals.avg_latency_ms} ms"
-        meta="p95 {overview.totals.p95_latency_ms} ms · {formatBytes(overview.totals.resp_bytes)}"
-        icon="layer"
-      />
+      <div class="gx-bento-span-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <BentoStatTile
+          label={t('analytics.tile.uniqueIps')}
+          value={formatNumber(overview.totals.unique_ips)}
+          meta={formatDelta(overview.totals.unique_ips, overview.totals.prev_unique_ips, overview.window)}
+          icon="global"
+          span="auto"
+        />
+        <BentoStatTile
+          label={t('analytics.tile.blocked')}
+          value={formatNumber(overview.totals.blocked)}
+          meta={formatDelta(overview.totals.blocked, overview.totals.prev_blocked, overview.window)}
+          icon="shield"
+          span="auto"
+          tone={overview.totals.blocked > 0 ? 'warning' : 'default'}
+          onclick={() => applyFilter('status_class', '4xx')}
+        />
+        <BentoStatTile
+          label={t('analytics.tile.latencyBw')}
+          value="{overview.totals.avg_latency_ms} ms"
+          meta="p95 {overview.totals.p95_latency_ms} ms · {formatBytes(overview.totals.resp_bytes)}"
+          icon="layer"
+          span="auto"
+        />
+      </div>
 
       <TrafficTimelineCard
         buckets={overview.timeseries}
@@ -200,12 +211,13 @@
       />
 
       <RankedBarListCard
-        title={targetTab === 'hosts' ? 'Domain Terpopuler' : 'Path Terpopuler'}
-        subtitle="Klik domain untuk memfilter"
+        title={targetTab === 'hosts' ? t('analytics.rank.topHosts') : t('analytics.rank.topPaths')}
+        subtitle={t('analytics.rank.hostsSub')}
         icon="hosts"
+        span="7"
         mono
         items={targetTab === 'hosts' ? overview.top_hosts : overview.top_paths}
-        tabs={[{ id: 'hosts', label: 'Domain' }, { id: 'paths', label: 'Path' }]}
+        tabs={[{ id: 'hosts', label: t('analytics.rank.tabHost') }, { id: 'paths', label: t('analytics.rank.tabPath') }]}
         activeTab={targetTab}
         onTabChange={(id) => (targetTab = id as 'hosts' | 'paths')}
         onSelect={(item) => {
@@ -215,26 +227,27 @@
       />
 
       <RankedBarListCard
-        title="IP Klien Teratas"
-        subtitle="Sumber alamat IP & cakupan jaringan"
+        title={t('analytics.rank.topIps')}
+        subtitle={t('analytics.rank.ipsSub')}
         icon="global"
+        span="5"
         mono
         items={overview.top_ips}
         onSelect={(item) => applyFilter('ip', item.label)}
       />
 
       <RankedBarListCard
-        title="Asal Trafik & GeoIP"
-        subtitle={overview.geo_city_loaded ? 'GeoLite2 City & ASN lokal aktif' : 'Referer & Origin (MMDB tidak dimuat)'}
+        title={t('analytics.rank.originTitle')}
+        subtitle={overview.geo_city_loaded ? t('analytics.rank.originSubLoaded') : t('analytics.rank.originSubMissing')}
         icon="global"
         span="4"
         items={originItems}
         tabs={[
-          { id: 'countries', label: 'Negara' },
-          { id: 'cities', label: 'Kota' },
-          { id: 'asns', label: 'ASN' },
-          { id: 'referers', label: 'Referer' },
-          { id: 'origins', label: 'Origin' },
+          { id: 'countries', label: t('analytics.rank.tabCountries') },
+          { id: 'cities', label: t('analytics.rank.tabCities') },
+          { id: 'asns', label: t('analytics.rank.tabAsns') },
+          { id: 'referers', label: t('analytics.rank.tabReferers') },
+          { id: 'origins', label: t('analytics.rank.tabOrigins') },
         ]}
         activeTab={originTab}
         onTabChange={(id) => (originTab = id as typeof originTab)}
@@ -242,20 +255,20 @@
       />
 
       <RankedBarListCard
-        title="Agent, Browser & OS"
-        subtitle="Klasifikasi User-Agent otomatis"
+        title={t('analytics.rank.agentTitle')}
+        subtitle={t('analytics.rank.agentSub')}
         icon="monitor"
         span="4"
         items={agentItems}
-        tabs={[{ id: 'agents', label: 'Agent' }, { id: 'kinds', label: 'Tipe' }, { id: 'os', label: 'OS' }]}
+        tabs={[{ id: 'agents', label: t('analytics.rank.tabAgents') }, { id: 'kinds', label: t('analytics.rank.tabKinds') }, { id: 'os', label: t('analytics.rank.tabOs') }]}
         activeTab={agentTab}
         onTabChange={(id) => (agentTab = id as typeof agentTab)}
         onSelect={agentTab === 'kinds' ? (item) => applyFilter('agent_kind', item.label) : undefined}
       />
 
       <RankedBarListCard
-        title="Siapa yang Mengakses"
-        subtitle="Aktor Basic Auth, anonim & upaya ditolak"
+        title={t('analytics.rank.actorsTitle')}
+        subtitle={t('analytics.rank.actorsSub')}
         icon="user"
         span="4"
         mono

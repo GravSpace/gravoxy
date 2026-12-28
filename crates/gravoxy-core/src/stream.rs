@@ -167,8 +167,9 @@ pub fn validate_streams(
         }
         if !upstream_policy.allowed_ports().contains(&stream.upstream_port) {
             return Err(invalid(format!(
-                "stream upstream port {} is not in the operator allowlist",
-                stream.upstream_port
+                "stream upstream port {} is not in the operator allowlist (set GRAVOXY_UPSTREAM_PORTS; allowed: {})",
+                stream.upstream_port,
+                upstream_policy.format_allowed_ports()
             )));
         }
         stream_policy.check_listen_port(stream.listen_port)?;

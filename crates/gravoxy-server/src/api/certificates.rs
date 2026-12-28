@@ -263,6 +263,28 @@ pub async fn revoke_cert(
         )
         .into_response();
     };
+    // S6 Option A: refuse to revoke a certificate actively serving live traffic.
+    if let Some(snapshot) = state.snapshots.current() {
+        let in_use: Vec<String> = snapshot
+            .routes
+            .values()
+            .filter(|r| r.certificate.as_ref() == Some(&id))
+            .map(|r| r.hostname.to_string())
+            .collect();
+        if !in_use.is_empty() {
+            return correlated(
+                Error::new(
+                    Code::Conflict,
+                    format!(
+                        "certificate is still active on host(s): {}; detach it and activate a new revision first",
+                        in_use.join(", ")
+                    ),
+                ),
+                &auth.correlation,
+            )
+            .into_response();
+        }
+    }
     match store::revoke_certificate(
         &state.db,
         &id,

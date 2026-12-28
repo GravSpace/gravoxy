@@ -12,6 +12,26 @@ use anyhow::{bail, Context, Result};
 use gravoxy_core::policy::Network;
 use gravoxy_core::{StreamPortPolicy, UpstreamPolicy};
 
+/// Policy controlling the `Secure` attribute on session cookies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CookieSecureMode {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+impl CookieSecureMode {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" => Ok(Self::Auto),
+            "true" | "1" | "always" => Ok(Self::Always),
+            "false" | "0" | "never" => Ok(Self::Never),
+            other => bail!("GRAVOXY_COOKIE_SECURE must be auto, true, or false (got {other})"),
+        }
+    }
+}
+
 /// Everything the process needs to start.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -19,8 +39,10 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Private listener serving the SPA and the API.
     pub admin_addr: SocketAddr,
-    /// Public listener serving proxied traffic.
+    /// Public listener serving proxied traffic (HTTP-only when `proxy_tls_addr` is set).
     pub proxy_addr: SocketAddr,
+    /// Optional dedicated TLS listener (e.g. `0.0.0.0:8443` or `127.0.0.1:443`).
+    pub proxy_tls_addr: Option<SocketAddr>,
     /// Operator-owned destination policy.
     pub upstream_policy: UpstreamPolicy,
     /// Operator-owned stream listener port allowlist.
@@ -35,6 +57,12 @@ pub struct Config {
     pub allowed_origins: Vec<String>,
     /// True when `GRAVOXY_ALLOWED_ORIGINS` was explicitly provided by the operator.
     pub explicit_allowed_origins: bool,
+    /// Controls `Secure` flag on session cookies.
+    pub cookie_secure: CookieSecureMode,
+    /// Optional one-time token required for `POST /api/bootstrap`.
+    pub bootstrap_token: Option<String>,
+    /// Generate and log a one-time bootstrap token on startup when no admin exists.
+    pub bootstrap_auto_token: bool,
 }
 
 impl Config {
@@ -51,11 +79,17 @@ impl Config {
 
         let admin_addr = parse_addr("GRAVOXY_ADMIN_ADDR", "127.0.0.1:8787")?;
         let proxy_addr = parse_addr("GRAVOXY_PROXY_ADDR", "0.0.0.0:8088")?;
+        let proxy_tls_addr = parse_optional_addr("GRAVOXY_PROXY_TLS_ADDR")?;
 
         // Default policy: the operator's private ranges, common web ports. This is
         // a starting point, not a recommendation; real deployments set both vars.
-        let networks = env_list("GRAVOXY_UPSTREAM_NETWORKS")
-            .unwrap_or_else(|| vec!["10.0.0.0/8".to_string(), "192.168.0.0/16".to_string()]);
+        let networks = env_list("GRAVOXY_UPSTREAM_NETWORKS").unwrap_or_else(|| {
+            vec![
+                "10.0.0.0/8".to_string(),
+                "172.16.0.0/12".to_string(),
+                "192.168.0.0/16".to_string(),
+            ]
+        });
         let ports = match std::env::var("GRAVOXY_UPSTREAM_PORTS") {
             Ok(raw) => raw
                 .split(',')
@@ -73,13 +107,19 @@ impl Config {
         let allowed_origins = configured_origins.unwrap_or_else(|| default_allowed_origins(admin_addr));
 
         // Gravoxy must never be pointed at itself through the public proxy
-        // (SEC-01, SEC-03). Both listeners are denied as destinations.
-        let upstream_policy = upstream_policy.deny_listeners(&[admin_addr, proxy_addr]);
+        // (SEC-01, SEC-03). All listeners are denied as destinations.
+        let mut denied_listeners = vec![admin_addr, proxy_addr];
+        let mut denied_ports = vec![admin_addr.port(), proxy_addr.port()];
+        if let Some(tls_addr) = proxy_tls_addr {
+            denied_listeners.push(tls_addr);
+            denied_ports.push(tls_addr.port());
+        }
+        let upstream_policy = upstream_policy.deny_listeners(&denied_listeners);
 
         let stream_entries = env_list("GRAVOXY_STREAM_PORTS").unwrap_or_default();
         let stream_ports = StreamPortPolicy::parse_entries(&stream_entries)
             .context("stream port policy")?
-            .deny_ports(&[admin_addr.port(), proxy_addr.port()]);
+            .deny_ports(&denied_ports);
 
         let trusted_proxies = env_list("GRAVOXY_TRUSTED_PROXIES")
             .unwrap_or_default()
@@ -97,10 +137,22 @@ impl Config {
             data_dir.join("geoip").join("GeoLite2-ASN.mmdb"),
         );
 
+        let cookie_secure = match std::env::var("GRAVOXY_COOKIE_SECURE") {
+            Ok(raw) => CookieSecureMode::parse(&raw)?,
+            Err(_) => CookieSecureMode::Auto,
+        };
+        let bootstrap_token = std::env::var("GRAVOXY_BOOTSTRAP_TOKEN")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let bootstrap_auto_token =
+            std::env::var("GRAVOXY_BOOTSTRAP_AUTO_TOKEN").as_deref() == Ok("1");
+
         let config = Self {
             data_dir,
             admin_addr,
             proxy_addr,
+            proxy_tls_addr,
             upstream_policy,
             stream_ports,
             trusted_proxies,
@@ -108,6 +160,9 @@ impl Config {
             geoip_asn_path,
             allowed_origins,
             explicit_allowed_origins,
+            cookie_secure,
+            bootstrap_token,
+            bootstrap_auto_token,
         };
         config.check_listeners()?;
         Ok(config)
@@ -132,6 +187,11 @@ impl Config {
         }
         if self.admin_addr == self.proxy_addr {
             bail!("the admin and proxy listeners must not share an address");
+        }
+        if let Some(tls_addr) = self.proxy_tls_addr {
+            if tls_addr == self.admin_addr || tls_addr == self.proxy_addr {
+                bail!("the proxy TLS listener must not share an address with admin or HTTP proxy");
+            }
         }
         Ok(())
     }
@@ -196,6 +256,24 @@ fn resolve_mmdb_path(env_vars: &[&str], default_path: PathBuf) -> Option<PathBuf
     default_path.exists().then_some(default_path)
 }
 
+fn parse_optional_addr(var: &str) -> Result<Option<SocketAddr>> {
+    match std::env::var(var) {
+        Ok(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(
+                    trimmed
+                        .parse::<SocketAddr>()
+                        .with_context(|| format!("{var} must be host:port (got {trimmed})"))?,
+                ))
+            }
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 fn env_list(var: &str) -> Option<Vec<String>> {
     std::env::var(var).ok().map(|raw| {
         raw.split(',')
@@ -249,6 +327,7 @@ mod tests {
             data_dir: PathBuf::from("/var/lib/gravoxy"),
             admin_addr: "127.0.0.1:8787".parse().unwrap(),
             proxy_addr: "0.0.0.0:8088".parse().unwrap(),
+            proxy_tls_addr: None,
             upstream_policy: UpstreamPolicy::new(&["10.0.0.0/8".to_string()], &[80]).unwrap(),
             stream_ports: StreamPortPolicy::default(),
             trusted_proxies: Vec::new(),
@@ -256,6 +335,9 @@ mod tests {
             geoip_asn_path: None,
             allowed_origins: Vec::new(),
             explicit_allowed_origins: false,
+            cookie_secure: CookieSecureMode::Auto,
+            bootstrap_token: None,
+            bootstrap_auto_token: false,
         };
         assert_eq!(
             cfg.snapshot_dir(),
@@ -263,5 +345,34 @@ mod tests {
         );
         assert_eq!(cfg.tls_dir(), PathBuf::from("/var/lib/gravoxy/tls"));
         assert_eq!(cfg.database_path(), PathBuf::from("/var/lib/gravoxy/gravoxy.db"));
+    }
+
+    #[test]
+    fn check_listeners_should_reject_tls_listener_collisions() {
+        let base = Config {
+            data_dir: PathBuf::from("/tmp/gravoxy"),
+            admin_addr: "127.0.0.1:8787".parse().unwrap(),
+            proxy_addr: "0.0.0.0:8088".parse().unwrap(),
+            proxy_tls_addr: Some("0.0.0.0:8088".parse().unwrap()),
+            upstream_policy: UpstreamPolicy::new(&["10.0.0.0/8".to_string()], &[80]).unwrap(),
+            stream_ports: StreamPortPolicy::default(),
+            trusted_proxies: Vec::new(),
+            geoip_city_path: None,
+            geoip_asn_path: None,
+            allowed_origins: Vec::new(),
+            explicit_allowed_origins: false,
+            cookie_secure: CookieSecureMode::Auto,
+            bootstrap_token: None,
+            bootstrap_auto_token: false,
+        };
+        assert!(base.check_listeners().is_err());
+
+        let mut admin_clash = base.clone();
+        admin_clash.proxy_tls_addr = Some("127.0.0.1:8787".parse().unwrap());
+        assert!(admin_clash.check_listeners().is_err());
+
+        let mut ok_cfg = base;
+        ok_cfg.proxy_tls_addr = Some("0.0.0.0:8443".parse().unwrap());
+        assert!(ok_cfg.check_listeners().is_ok());
     }
 }

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use super::decision::{decide_request, decide_with_sni, Decision};
-use super::forward::{origin_form, sanitize_headers, set_host, FORWARDING_HEADERS};
+use super::forward::{origin_form, sanitize_headers, set_forwarded_host, set_host, FORWARDING_HEADERS};
 use super::log_sink::LogSink;
 use super::match_acme_challenge;
 use crate::acme::ChallengeRegistry;
@@ -53,6 +53,10 @@ fn known_and_canonicalised_hosts_route() {
             load_balance: None,
             access_list: None,
             websockets: false,
+            block_exploits: false,
+            hsts: false,
+            custom_config: None,
+            parsed_custom: None,
         }
     );
     assert!(matches!(
@@ -93,6 +97,18 @@ fn redirect_404_and_exploit_block_should_work() {
         decide_request(Some(&snap), Some("guard.example.com"), "/../../etc/passwd", false, None),
         Decision::ExploitBlocked
     );
+    assert_eq!(
+        decide_request(Some(&snap), Some("guard.example.com"), "/.env", false, None),
+        Decision::ExploitBlocked
+    );
+    assert_eq!(
+        decide_request(Some(&snap), Some("guard.example.com"), "/.git/config", false, None),
+        Decision::ExploitBlocked
+    );
+    assert_eq!(
+        decide_request(Some(&snap), Some("guard.example.com"), "/%252e%252e/secret", false, None),
+        Decision::ExploitBlocked
+    );
 }
 
 #[test]
@@ -128,7 +144,14 @@ fn header_and_uri_sanitization_work() {
     sanitize_headers(&mut headers, "192.0.2.9:1234".parse().unwrap());
     assert_eq!(headers.get("x-forwarded-for").unwrap(), "192.0.2.9");
     assert!(headers.get("forwarded").is_none());
+    assert!(headers.get("x-forwarded-host").is_none());
     assert!(headers.get("te").is_none());
+
+    set_forwarded_host(&mut headers, "proxy.example.com");
+    assert_eq!(headers.get("x-forwarded-host").unwrap(), "proxy.example.com");
+    // CRLF header injection must be ignored by HeaderValue::from_str.
+    set_forwarded_host(&mut headers, "bad\r\nhost.example.com");
+    assert_eq!(headers.get("x-forwarded-host").unwrap(), "proxy.example.com");
 }
 
 #[tokio::test]

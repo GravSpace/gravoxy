@@ -6,6 +6,7 @@
 pub mod access_lists;
 pub mod audit;
 pub mod certificates;
+pub mod policy;
 pub mod revisions;
 pub mod secrets;
 pub mod settings;

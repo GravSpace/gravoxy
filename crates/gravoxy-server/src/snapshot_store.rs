@@ -197,11 +197,12 @@ fn load_verified(path: &Path) -> std::result::Result<Option<Snapshot>, String> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("snapshot file cannot be read: {err}")),
     };
-    let snapshot: Snapshot = serde_json::from_slice(&bytes)
+    let mut snapshot: Snapshot = serde_json::from_slice(&bytes)
         .map_err(|_| "snapshot file is not valid JSON for this version".to_string())?;
     snapshot
-        .verify()
+        .verify_json_bytes(&bytes)
         .map_err(|_| "snapshot failed its integrity check".to_string())?;
+    snapshot.hydrate_custom_configs();
     Ok(Some(snapshot))
 }
 

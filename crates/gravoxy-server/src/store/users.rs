@@ -82,6 +82,9 @@ pub fn validate_password(password: &str) -> Result<(), Error> {
     if password.chars().count() < 12 {
         return Err(invalid("password must be at least 12 characters"));
     }
+    if password.len() > 1024 {
+        return Err(invalid("password must not exceed 1024 bytes"));
+    }
     Ok(())
 }
 
@@ -215,7 +218,7 @@ pub async fn create_user(
         return Err(Error::new(Code::Conflict, "a user with this email already exists"));
     }
 
-    let hash = auth::hash_password(input.password).map_err(internal_err)?;
+    let hash = auth::hash_password_async(input.password.to_string()).await.map_err(internal_err)?;
     let id = UserId::generate();
     let stamp = ts(at).map_err(internal_err)?;
 
@@ -359,7 +362,7 @@ pub async fn reset_password(
         return Err(Error::new(Code::NotFound, "user does not exist"));
     }
     validate_password(new_password)?;
-    let hash = auth::hash_password(new_password).map_err(internal_err)?;
+    let hash = auth::hash_password_async(new_password.to_string()).await.map_err(internal_err)?;
     let stamp = ts(at).map_err(internal_err)?;
 
     let tx = conn.transaction().await.map_err(internal_err)?;

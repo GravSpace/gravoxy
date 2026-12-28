@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Input } from '@ui-sdk/svelte/input';
+  import { t } from '../i18n/index.svelte';
   import Icons from '../ui/Icons.svelte';
   import StatusBadge from '../ui/StatusBadge.svelte';
   import { formatTimestamp } from '../ui/format';
@@ -40,7 +41,7 @@
   <div class="gx-bento-header border-b border-hairline px-5 py-4">
     <div class="flex items-center gap-2">
       <Icons name="terminal" size={16} class="text-accent" />
-      <h2 class="text-base font-medium text-text">Log Akses Terstruktur</h2>
+      <h2 class="text-base font-medium text-text">{t('analytics.table.title')}</h2>
       <span class="gx-chip-mono tabular-nums">{formatNumber(total)}</span>
     </div>
 
@@ -57,35 +58,35 @@
         </span>
         <Input
           type="search"
-          aria-label="Cari log akses"
+          aria-label={t('analytics.table.searchAria')}
           value={search}
           oninput={(e) => onSearchChange((e.currentTarget as HTMLInputElement).value)}
-          placeholder="Cari domain, path, IP, UA…"
+          placeholder={t('analytics.table.searchPlaceholder')}
           class="gx-input pl-9 sm:w-64"
         />
       </div>
-      <button type="submit" class="gx-btn-outline">Cari</button>
+      <button type="submit" class="gx-btn-outline">{t('analytics.table.searchBtn')}</button>
     </form>
   </div>
 
   {#if loading && events.length === 0}
-    <p class="p-5 text-sm text-text-muted">Memuat log akses…</p>
+    <p class="p-5 text-sm text-text-muted">{t('analytics.table.loading')}</p>
   {:else if events.length === 0}
-    <p class="p-5 text-sm text-text-muted">Belum ada event akses yang cocok dengan filter saat ini.</p>
+    <p class="p-5 text-sm text-text-muted">{t('analytics.table.empty')}</p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div role="region" aria-label="Tabel log akses proxy" tabindex="0" class="gx-table-wrap">
+    <div role="region" aria-label={t('analytics.table.regionAria')} tabindex="0" class="gx-table-wrap">
       <table class="w-full border-collapse text-left text-sm">
         <thead>
           <tr>
-            <th scope="col" class="gx-th">Waktu</th>
-            <th scope="col" class="gx-th">IP / Lokasi</th>
-            <th scope="col" class="gx-th">Aktor</th>
-            <th scope="col" class="gx-th">Permintaan</th>
-            <th scope="col" class="gx-th">Agent</th>
-            <th scope="col" class="gx-th">Status</th>
-            <th scope="col" class="gx-th text-right">Latensi</th>
-            <th scope="col" class="gx-th text-right">Ukuran</th>
+            <th scope="col" class="gx-th">{t('analytics.table.colTime')}</th>
+            <th scope="col" class="gx-th">{t('analytics.table.colIp')}</th>
+            <th scope="col" class="gx-th">{t('analytics.table.colActor')}</th>
+            <th scope="col" class="gx-th">{t('analytics.table.colRequest')}</th>
+            <th scope="col" class="gx-th">{t('analytics.table.colAgent')}</th>
+            <th scope="col" class="gx-th">{t('analytics.table.colStatus')}</th>
+            <th scope="col" class="gx-th text-right">{t('analytics.table.colLatency')}</th>
+            <th scope="col" class="gx-th text-right">{t('analytics.table.colSize')}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-hairline text-xs">
@@ -131,7 +132,7 @@
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-hairline px-5 py-3 text-xs text-text-muted">
-      <span class="tabular-nums">Menampilkan {startIdx}–{endIdx} dari {formatNumber(total)}</span>
+      <span class="tabular-nums">{t('analytics.table.showing', { start: startIdx, end: endIdx, total: formatNumber(total) })}</span>
       <div class="flex items-center gap-2">
         <button
           type="button"
@@ -139,7 +140,7 @@
           onclick={() => onPageChange(Math.max(0, offset - limit))}
           class="gx-btn-outline"
         >
-          Sebelumnya
+          {t('analytics.table.prev')}
         </button>
         <button
           type="button"
@@ -147,7 +148,7 @@
           onclick={() => onPageChange(offset + limit)}
           class="gx-btn-outline"
         >
-          Berikutnya
+          {t('analytics.table.next')}
         </button>
       </div>
     </div>

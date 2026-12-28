@@ -48,7 +48,7 @@ pub async fn create_admin(
         return Ok(false);
     }
 
-    let hash = auth::hash_password(password)?;
+    let hash = auth::hash_password_async(password.to_string()).await?;
     let now = OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)?
         .to_string();

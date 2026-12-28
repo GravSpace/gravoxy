@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { TrafficBucket } from './types';
   import { formatBucketTick, formatNumber } from './format';
 
@@ -55,12 +56,12 @@
   const labelStep = $derived(Math.max(1, Math.ceil(slots.length / 6)));
 </script>
 
-<section class="gx-bento-tile gx-bento-span-8 justify-between">
+<section class="gx-bento-tile gx-bento-tile-hero gx-bento-span-8 justify-between">
   <div class="gx-bento-header">
     <div>
-      <h2 class="text-base font-medium text-text">Volume Trafik & Status</h2>
+      <h2 class="text-base font-medium text-text">{t('analytics.timeline.title')}</h2>
       <p class="mt-0.5 text-xs text-text-muted">
-        Distribusi permintaan selama {windowLabel} ({formatNumber(totalRequests)} total)
+        {t('analytics.timeline.subtitle', { window: windowLabel, total: formatNumber(totalRequests) })}
       </p>
     </div>
 
@@ -71,7 +72,7 @@
       </span>
       <span class="inline-flex items-center gap-1.5">
         <span aria-hidden="true" class="size-2 rounded-full bg-status-warning"></span>
-        <span>4xx/Blokir</span>
+        <span>{t('analytics.timeline.blockedLegend')}</span>
       </span>
       <span class="inline-flex items-center gap-1.5">
         <span aria-hidden="true" class="size-2 rounded-full bg-status-danger"></span>
@@ -83,16 +84,16 @@
   <div class="mt-5">
     {#if totalRequests === 0}
       <div class="gx-inset flex h-44 items-center justify-center px-4 text-center text-sm text-text-muted">
-        Belum ada permintaan tercatat pada rentang {windowLabel}.
+        {t('analytics.timeline.empty', { window: windowLabel })}
       </div>
     {:else}
       <div class="relative">
         <svg
-          viewBox="0 0 {Math.max(slots.length * 14, 280)} 172"
+          viewBox="0 0 {Math.max(slots.length * 14, 280)} 148"
           preserveAspectRatio="none"
           role="img"
-          aria-label="Grafik batang bertumpuk trafik proxy selama {windowLabel}"
-          class="h-44 w-full overflow-visible"
+          aria-label={t('analytics.timeline.chartAria', { window: windowLabel })}
+          class="h-40 w-full overflow-visible"
           onmouseleave={() => (hoverIdx = null)}
         >
           {#each [0, 0.5, 1] as ratio (ratio)}
@@ -141,21 +142,17 @@
                   fill="var(--token-status-danger)"
                 />
               {/if}
-              {#if idx % labelStep === 0 || idx === slots.length - 1}
-                <text
-                  x={x + 5}
-                  y="164"
-                  text-anchor={idx === 0 ? 'start' : idx === slots.length - 1 ? 'end' : 'middle'}
-                  fill="var(--token-text-muted)"
-                  font-family="var(--font-mono)"
-                  font-size="10"
-                >
-                  {formatBucketTick(slot.bucket_ts, bucketSecs)}
-                </text>
-              {/if}
             </g>
           {/each}
         </svg>
+
+        <div class="mt-2 flex items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-text-muted">
+          {#each slots as slot, idx (slot.bucket_ts)}
+            {#if idx % labelStep === 0 || idx === slots.length - 1}
+              <span>{formatBucketTick(slot.bucket_ts, bucketSecs)}</span>
+            {/if}
+          {/each}
+        </div>
 
         <div class="mt-2 flex min-h-6 flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2 font-mono text-xs text-text-muted tabular-nums">
           {#if hovered}
@@ -166,8 +163,8 @@
               <span class="text-status-danger">5xx {formatNumber(hovered.err)}</span>
             </span>
           {:else}
-            <span>Puncak bucket: {formatNumber(maxTotal)} req</span>
-            <span>Arahkan kursor ke batang untuk detail waktu</span>
+            <span>{t('analytics.timeline.peakBucket', { count: formatNumber(maxTotal) })}</span>
+            <span>{t('analytics.timeline.hoverHint')}</span>
           {/if}
         </div>
       </div>

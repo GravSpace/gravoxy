@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { DashboardSummary, Screen } from '../types';
   import Icons from '../ui/Icons.svelte';
 
@@ -11,33 +12,33 @@
 
   const metrics = $derived([
     {
-      label: 'Proxy & LB',
+      label: t('dash.tile.proxyLb'),
       value: counts.proxy + counts.load_balance,
-      meta: `${counts.proxy} proxy · ${counts.load_balance} LB`,
+      meta: t('dash.tile.proxyLbMeta', { proxy: counts.proxy, lb: counts.load_balance }),
       icon: 'hosts' as const,
       target: 'hosts' as Screen,
       accent: false,
     },
     {
-      label: 'Redirect & 404',
+      label: t('dash.tile.redirect404'),
       value: counts.redirect + counts.not_found,
-      meta: `${counts.redirect} redirect · ${counts.not_found} 404`,
+      meta: t('dash.tile.redirect404MetaLong', { redirect: counts.redirect, notFound: counts.not_found }),
       icon: 'arrow-right' as const,
       target: 'hosts' as Screen,
       accent: false,
     },
     {
-      label: 'Streams L4',
+      label: t('dash.tile.streamsL4'),
       value: counts.streams,
-      meta: `${counts.access_lists} access list`,
+      meta: t('dash.tile.streamsAclMeta', { count: counts.access_lists }),
       icon: 'global' as const,
       target: 'hosts' as Screen,
       accent: false,
     },
     {
-      label: 'Sertifikat TLS',
+      label: t('dash.tile.certs'),
       value: counts.certificates,
-      meta: 'Aktif & siap SNI',
+      meta: t('dash.tile.certsReadyMeta'),
       icon: 'shield' as const,
       target: 'certificates' as Screen,
       accent: true,

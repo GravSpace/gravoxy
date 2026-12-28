@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../i18n/index.svelte';
   import type { RankedItem } from './types';
   import { formatNumber, outcomeLabel } from './format';
 
@@ -28,14 +29,14 @@
 
 <section class="gx-bento-tile gx-bento-span-4 justify-between gap-5">
   <div>
-    <h2 class="text-base font-medium text-text">Status & Hasil</h2>
-    <p class="mt-0.5 text-xs text-text-muted">Klik baris untuk memfilter seluruh analitik.</p>
+    <h2 class="text-base font-medium text-text">{t('analytics.outcome.title')}</h2>
+    <p class="mt-0.5 text-xs text-text-muted">{t('analytics.outcome.subtitle')}</p>
   </div>
 
   <div>
-    <p class="text-xs font-medium text-text-muted">Kelas HTTP</p>
+    <p class="text-xs font-medium text-text-muted">{t('analytics.outcome.httpClass')}</p>
     {#if statusClasses.length === 0}
-      <p class="mt-2 text-xs text-text-muted">Belum ada data status.</p>
+      <p class="mt-2 text-xs text-text-muted">{t('analytics.outcome.noStatus')}</p>
     {:else}
       <div class="mt-2 flex h-2.5 w-full gap-1 overflow-hidden rounded-full bg-surface-inset">
         {#each statusClasses as s (s.label)}
@@ -66,9 +67,9 @@
   </div>
 
   <div class="border-t border-hairline pt-4">
-    <p class="text-xs font-medium text-text-muted">Hasil pemrosesan proxy</p>
+    <p class="text-xs font-medium text-text-muted">{t('analytics.outcome.processingResult')}</p>
     {#if outcomes.length === 0}
-      <p class="mt-2 text-xs text-text-muted">Belum ada data hasil.</p>
+      <p class="mt-2 text-xs text-text-muted">{t('analytics.outcome.noOutcome')}</p>
     {:else}
       <ul class="mt-2.5 space-y-2">
         {#each outcomes.slice(0, 6) as item (item.label)}

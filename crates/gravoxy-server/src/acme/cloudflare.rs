@@ -189,7 +189,15 @@ pub async fn delete_acme_txt(
         "{CF_API}/zones/{}/dns_records/{}",
         handle.zone_id, handle.record_id
     );
-    let _ = client.delete(url).bearer_auth(api_token).send().await;
+    match client.delete(url).bearer_auth(api_token).send().await {
+        Ok(resp) if !resp.status().is_success() => {
+            tracing::warn!(status = %resp.status(), record_id = %handle.record_id, "failed to delete Cloudflare ACME TXT record");
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, record_id = %handle.record_id, "error deleting Cloudflare ACME TXT record");
+        }
+        Ok(_) => {}
+    }
     Ok(())
 }
 

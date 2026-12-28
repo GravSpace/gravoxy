@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
+#[path = "snapshot_compat.rs"]
+mod compat;
+
 use crate::access_list::AccessList;
+use crate::custom_config::{parse_custom_config, CustomDirectives};
 use crate::error::{invalid, Result};
 use crate::hostname::Hostname;
 use crate::ids::{AccessListId, CertificateId, RevisionId};
@@ -52,6 +56,15 @@ pub struct Route {
     pub certificate: Option<CertificateId>,
     /// Redirect plain HTTP to HTTPS.
     pub force_https: bool,
+    /// Emit `Strict-Transport-Security` on HTTPS responses.
+    #[serde(default)]
+    pub hsts: bool,
+    /// Optional safe declarative custom configuration text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_config: Option<String>,
+    /// Pre-parsed custom configuration directives cached at snapshot build/verify time.
+    #[serde(skip)]
+    pub parsed_custom: Option<CustomDirectives>,
 }
 
 impl Route {
@@ -65,6 +78,12 @@ impl Route {
             Some(up) => (up.scheme, up.host.clone(), up.port),
             None => (Scheme::Http, String::new(), 0),
         };
+        let parsed_custom = host
+            .custom_config
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|s| parse_custom_config(s).ok());
         Self {
             hostname: host.hostname.clone(),
             host_type: host.host_type,
@@ -78,6 +97,9 @@ impl Route {
             block_exploits: host.block_exploits,
             certificate: host.certificate.clone(),
             force_https: host.force_https,
+            hsts: host.hsts,
+            custom_config: host.custom_config.clone(),
+            parsed_custom,
         }
     }
 
@@ -191,19 +213,26 @@ impl Snapshot {
         self.routes.get(hostname)
     }
 
-    /// Verify a snapshot read from disk.
-    ///
-    /// # Errors
-    /// Returns 422 when the version is unsupported, checksum mismatches, or keys mismatch.
-    pub fn verify(&self) -> Result<()> {
+    /// Populate cached `parsed_custom` fields after deserializing a snapshot from disk.
+    pub fn hydrate_custom_configs(&mut self) {
+        for route in self.routes.values_mut() {
+            if route.parsed_custom.is_none() {
+                route.parsed_custom = route
+                    .custom_config
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .and_then(|s| parse_custom_config(s).ok());
+            }
+        }
+    }
+
+    fn verify_structure(&self) -> Result<()> {
         if self.version != 1 && self.version != SNAPSHOT_VERSION {
             return Err(invalid(format!(
                 "snapshot version {} is not supported by this build",
                 self.version
             )));
-        }
-        if self.compute_checksum() != self.checksum {
-            return Err(invalid("snapshot checksum does not match its contents"));
         }
         for (key, route) in &self.routes {
             if key != route.hostname.as_str() {
@@ -211,6 +240,30 @@ impl Snapshot {
             }
         }
         Ok(())
+    }
+
+    /// Verify a snapshot strictly against the current checksum format.
+    ///
+    /// # Errors
+    /// Returns 422 when the version is unsupported, checksum mismatches, or keys mismatch.
+    pub fn verify(&self) -> Result<()> {
+        self.verify_structure()?;
+        if self.compute_checksum() != self.checksum {
+            return Err(invalid("snapshot checksum does not match its contents"));
+        }
+        Ok(())
+    }
+
+    /// Verify a snapshot read from disk, allowing unmodified pre-`hsts` snapshots.
+    ///
+    /// # Errors
+    /// Returns 422 when structure is invalid or checksum fails both current and legacy checks.
+    pub fn verify_json_bytes(&self, raw_json: &[u8]) -> Result<()> {
+        self.verify_structure()?;
+        if self.compute_checksum() == self.checksum {
+            return Ok(());
+        }
+        compat::verify_legacy_pre_hsts(self, raw_json)
     }
 }
 
