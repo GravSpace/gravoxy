@@ -1,0 +1,184 @@
+# Isolated Nginx vs Gravoxy k6 benchmark stack.
+# Uses no host ports except Gravoxy admin on 127.0.0.1:18787 so it never
+# conflicts with a local instance listening on 80, 443, or 8787.
+
+services:
+  upstream:
+    image: nginx:alpine
+    restart: "no"
+    networks:
+      bench:
+        aliases:
+          - upstream
+    volumes:
+      - ./upstream/nginx.conf:/etc/nginx/nginx.conf:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /usr/share/nginx/html
+        dd if=/dev/zero of=/usr/share/nginx/html/payload.bin bs=1024 count=100 2>/dev/null
+        exec nginx -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 256m
+
+  nginx-no-ka:
+    image: nginx:alpine
+    profiles: ["nginx-no-ka"]
+    restart: "no"
+    depends_on:
+      upstream:
+        condition: service_healthy
+    environment:
+      NGINX_ACCESS_LOG: "${NGINX_ACCESS_LOG:-on}"
+    networks:
+      bench:
+        aliases:
+          - nginx-no-ka
+          - nginx-noka-tls.local
+    volumes:
+      - ./nginx/no-keepalive.conf:/etc/nginx/nginx.conf.tmpl:ro
+      - ./nginx/common-server.inc:/etc/nginx/common-server.inc.tmpl:ro
+      - ./certs:/etc/nginx/certs:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ "$$NGINX_ACCESS_LOG" = "off" ]; then
+          LOG_DIRECTIVE="access_log off;"
+        else
+          mkdir -p /var/log/nginx
+          LOG_DIRECTIVE="access_log /var/log/nginx/access.log bench buffer=64k flush=5s;"
+        fi
+        sed "s|__ACCESS_LOG__|$$LOG_DIRECTIVE|g" /etc/nginx/nginx.conf.tmpl > /etc/nginx/nginx.conf
+        sed "s|__PROXY_KA__||g" /etc/nginx/common-server.inc.tmpl > /etc/nginx/common-server.inc
+        exec nginx -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "--header=Host: bench.local", "http://127.0.0.1:80/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 512m
+
+  nginx-ka:
+    image: nginx:alpine
+    profiles: ["nginx-ka"]
+    restart: "no"
+    depends_on:
+      upstream:
+        condition: service_healthy
+    environment:
+      NGINX_ACCESS_LOG: "${NGINX_ACCESS_LOG:-on}"
+    networks:
+      bench:
+        aliases:
+          - nginx-ka
+          - nginx-ka-tls.local
+    volumes:
+      - ./nginx/keepalive.conf:/etc/nginx/nginx.conf.tmpl:ro
+      - ./nginx/common-server.inc:/etc/nginx/common-server.inc.tmpl:ro
+      - ./certs:/etc/nginx/certs:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ "$$NGINX_ACCESS_LOG" = "off" ]; then
+          LOG_DIRECTIVE="access_log off;"
+        else
+          mkdir -p /var/log/nginx
+          LOG_DIRECTIVE="access_log /var/log/nginx/access.log bench buffer=64k flush=5s;"
+        fi
+        sed "s|__ACCESS_LOG__|$$LOG_DIRECTIVE|g" /etc/nginx/nginx.conf.tmpl > /etc/nginx/nginx.conf
+        sed 's|__PROXY_KA__|proxy_http_version 1.1; proxy_set_header Connection "";|g' /etc/nginx/common-server.inc.tmpl > /etc/nginx/common-server.inc
+        exec nginx -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "--header=Host: bench.local", "http://127.0.0.1:80/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 512m
+
+  gravoxy:
+    image: gravoxy-bench:local
+    profiles: ["gravoxy"]
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: "no"
+    depends_on:
+      upstream:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${GRAVOXY_BENCH_ADMIN_PORT:-18787}:8787"
+    environment:
+      GRAVOXY_ADMIN_ADDR: "0.0.0.0:8787"
+      GRAVOXY_PROXY_ADDR: "0.0.0.0:80"
+      GRAVOXY_PROXY_TLS_ADDR: "0.0.0.0:443"
+      GRAVOXY_ALLOW_PUBLIC_ADMIN: "1"
+      GRAVOXY_DATA_DIR: /data
+      GRAVOXY_STATIC_DIR: /app/web/dist
+      GRAVOXY_UPSTREAM_NETWORKS: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      GRAVOXY_UPSTREAM_PORTS: "8080"
+      GRAVOXY_COOKIE_SECURE: "false"
+      GRAVOXY_BOOTSTRAP_TOKEN: "${GRAVOXY_BENCH_TOKEN:-bench-ephemeral-token-0123456789abcdef}"
+      GRAVOXY_BOOTSTRAP_AUTO_TOKEN: "0"
+      GRAVOXY_WORKERS: "${GRAVOXY_WORKERS:-}"
+      GRAVOXY_DNS_CACHE_TTL_SECS: "${GRAVOXY_DNS_CACHE_TTL_SECS:-30}"
+      GRAVOXY_UPSTREAM_POOL_SIZE: "${GRAVOXY_UPSTREAM_POOL_SIZE:-128}"
+      RUST_LOG: "warn"
+    volumes:
+      - gravoxy-bench-data:/data
+    networks:
+      bench:
+        aliases:
+          - gravoxy
+          - bench.local
+          - bench-headers.local
+          - bench-tls.local
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/api/status"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 512m
+
+  k6:
+    image: grafana/k6:latest
+    profiles: ["k6"]
+    networks:
+      - bench
+    volumes:
+      - ./k6:/scripts:ro
+      - ./results:/results
+    user: "0:0"
+
+networks:
+  bench:
+    driver: bridge
+
+volumes:
+  gravoxy-bench-data:
